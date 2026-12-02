@@ -19,12 +19,13 @@ Five minutes from nothing to a working broker, a durable topic and your first me
    ```bash
    git clone https://github.com/danube-messaging/danube.git
    cd danube
-   cargo build --release        # binary at target/release/danube
+   cargo build --release -p danube-broker   # binary at target/release/danube
    ```
    </TabItem>
    <TabItem label="Docker">
    ```bash
    docker run -d --name danube -p 6650:6650 \
+     -v danube-data:/danube-data \
      ghcr.io/danube-messaging/danube:latest \
      up standalone --data-dir /danube-data \
      --listen 0.0.0.0:6650 --advertised-addr 127.0.0.1:6650

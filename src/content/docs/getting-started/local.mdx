@@ -98,6 +98,10 @@ danube broker list
   Prefer to start with one node and add the others later? Follow [Grow from one to three nodes](/getting-started/broker-modes/#grow-from-one-to-three-nodes).
 </Aside>
 
+<Aside type="note">
+  All three nodes default to `local` storage, so `danube broker unload` and `danube broker rebalance` block moving reliable topics unless `--force` is passed (or `shared-fs` / `object-store` is configured).
+</Aside>
+
 ## Clean up
 
 Stop each node with Ctrl-C, then remove the data for a fresh start:

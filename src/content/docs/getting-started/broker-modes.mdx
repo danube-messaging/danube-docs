@@ -156,7 +156,7 @@ danube up cluster --data-dir /var/lib/danube --dry-run
 ```
 
 ```text
-Danube 0.16.0 | cluster node (dry run)
+Danube 0.18.0 | cluster node (dry run)
   data dir      /var/lib/danube  [new node]
   wal dir       /var/lib/danube/wal
   role          all
@@ -219,6 +219,13 @@ Start small with `--single-node` and add voters when you need high availability.
 </Steps>
 
 To take a node out later, run `danube cluster node remove --node-id <ID>`.
+
+## Graceful shutdown
+
+On `SIGTERM` or `Ctrl-C`:
+
+- **Cluster mode**: the broker drains its owned topics and exits within a 25-second deadline. In Kubernetes, set `terminationGracePeriodSeconds: 35` so the pod finishes draining before `SIGKILL`.
+- **Standalone and edge modes**: the broker keeps topics assigned to this node, saves subscription progress, closes local storage cleanly and exits.
 
 ## Next steps
 

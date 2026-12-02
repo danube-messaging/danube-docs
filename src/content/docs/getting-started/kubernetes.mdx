@@ -1,162 +1,223 @@
 ---
 title: Kubernetes
-description: Run a three-node Danube cluster on Kubernetes as a StatefulSet, using only danube up flags.
+description: Run a three-node Danube cluster on Kubernetes with Helm or a minimal StatefulSet manifest, using only danube up flags.
 ---
 
-import { CardGrid, LinkCard, Steps, Aside } from '@astrojs/starlight/components';
+import { CardGrid, LinkCard, Steps, Tabs, TabItem, Aside } from '@astrojs/starlight/components';
 
 Danube fits Kubernetes naturally: a StatefulSet gives each broker a stable name and its own volume, and `danube up cluster` turns those names into a Raft cluster. No ConfigMap is needed, because every setting is a flag.
 
-This guide uses a local [Kind](https://kind.sigs.k8s.io/) cluster. The same manifest works on EKS, GKE, AKS or any other Kubernetes.
+This guide uses a local [Kind](https://kind.sigs.k8s.io/) cluster. The same setup works on EKS, GKE, AKS or any other Kubernetes.
 
 ## Prerequisites
 
 - [kubectl](https://kubernetes.io/docs/tasks/tools/)
+- [Helm](https://helm.sh/docs/intro/install/) 3.8+ (for the Helm tab)
 - A Kubernetes cluster, for example `kind create cluster`
 - Optional: the [danube](https://github.com/danube-messaging/danube/releases) binary on your machine
 
 ## Deploy a three-node cluster
 
-<Steps>
-1. **Create a namespace.**
+<Tabs>
+  <TabItem label="Helm (recommended)">
+    Install the `danube-core` OCI chart directly from GitHub Container Registry. No ConfigMaps or values files are required:
 
-   ```bash
-   kubectl create namespace danube
-   ```
+    <Steps>
+    1. **Install the chart.**
 
-2. **Save the manifest below as `danube.yaml` and apply it.**
+       ```bash
+       helm install danube-core oci://ghcr.io/danube-messaging/charts/danube-core \
+         -n danube --create-namespace
+       ```
 
-   ```bash
-   kubectl apply -n danube -f danube.yaml
-   ```
+       <Aside type="tip">
+         Want a single-pod cluster for fast dev or CI? Add `--set broker.replicaCount=1 --set prometheus.enabled=false`.
+       </Aside>
 
-3. **Wait for the three pods.**
+    2. **Wait for the broker pods.**
 
-   ```bash
-   kubectl get pods -n danube -w
-   ```
+       ```bash
+       kubectl get pods -n danube -w
+       ```
 
-   ```text
-   NAME       READY   STATUS    AGE
-   danube-0   1/1     Running   1m
-   danube-1   1/1     Running   1m
-   danube-2   1/1     Running   1m
-   ```
+       ```text
+       NAME                                     READY   STATUS    AGE
+       danube-core-broker-0                     1/1     Running   1m
+       danube-core-broker-1                     1/1     Running   1m
+       danube-core-broker-2                     1/1     Running   1m
+       danube-core-prometheus-xxxxxxxxxx-xxxxx  1/1     Running   1m
+       ```
 
-4. **Check the cluster.** The image contains the `danube` CLI, so you can run it inside any pod.
+    3. **Check the cluster.** The image ships the `danube` CLI, so you can run it inside any pod.
 
-   ```bash
-   kubectl exec -n danube danube-0 -- danube cluster status
-   kubectl exec -n danube danube-0 -- danube broker list
-   ```
-</Steps>
+       ```bash
+       kubectl exec -n danube danube-core-broker-0 -- danube cluster status
+       kubectl exec -n danube danube-core-broker-0 -- danube broker list
+       ```
+    </Steps>
 
-```yaml title="danube.yaml"
-# Headless service: gives every pod a stable DNS name (danube-0.danube, ...)
-apiVersion: v1
-kind: Service
-metadata:
-  name: danube
-spec:
-  clusterIP: None
-  publishNotReadyAddresses: true   # peers must find each other before they are ready
-  selector:
-    app: danube
-  ports:
-    - name: grpc
-      port: 6650
-    - name: raft
-      port: 7650
----
-apiVersion: apps/v1
-kind: StatefulSet
-metadata:
-  name: danube
-spec:
-  serviceName: danube
-  replicas: 3
-  podManagementPolicy: Parallel    # start all pods together so the seeds can meet
-  selector:
-    matchLabels:
-      app: danube
-  template:
+    The chart configures full cross-namespace FQDNs for `--advertised-addr` and `--seed-nodes`, sets `terminationGracePeriodSeconds: 35` above Danube's 25s SIGTERM drain deadline, and creates a `PodDisruptionBudget` (`maxUnavailable: 1`) to protect Raft quorum during upgrades and node drains.
+  </TabItem>
+  <TabItem label="StatefulSet YAML">
+    <Steps>
+    1. **Create a namespace.**
+
+       ```bash
+       kubectl create namespace danube
+       ```
+
+    2. **Save the manifest below as `danube.yaml` and apply it.**
+
+       ```bash
+       kubectl apply -n danube -f danube.yaml
+       ```
+
+    3. **Wait for the three pods.**
+
+       ```bash
+       kubectl get pods -n danube -w
+       ```
+
+       ```text
+       NAME       READY   STATUS    AGE
+       danube-0   1/1     Running   1m
+       danube-1   1/1     Running   1m
+       danube-2   1/1     Running   1m
+       ```
+
+    4. **Check the cluster.** The image contains the `danube` CLI, so you can run it inside any pod.
+
+       ```bash
+       kubectl exec -n danube danube-0 -- danube cluster status
+       kubectl exec -n danube danube-0 -- danube broker list
+       ```
+    </Steps>
+
+    ```yaml title="danube.yaml"
+    # Headless service: gives every pod a stable FQDN (danube-0.danube.<ns>.svc.cluster.local)
+    apiVersion: v1
+    kind: Service
     metadata:
-      labels:
-        app: danube
+      name: danube
     spec:
-      containers:
-        - name: danube
-          image: ghcr.io/danube-messaging/danube:latest
-          env:
-            - name: POD_NAME
-              valueFrom:
-                fieldRef:
-                  fieldPath: metadata.name
-            - name: RUST_LOG
-              value: danube_broker=info,openraft=warn
-          args:
-            - up
-            - cluster
-            - --data-dir=/danube-data
-            - --listen=0.0.0.0:6650
-            - --metrics-listen=0.0.0.0:9040
-            - --advertised-addr=$(POD_NAME).danube:6650
-            - --seed-nodes=danube-0.danube:7650,danube-1.danube:7650,danube-2.danube:7650
-          ports:
-            - name: grpc
-              containerPort: 6650
-            - name: raft
-              containerPort: 7650
-            - name: metrics
-              containerPort: 9040
-          readinessProbe:
-            tcpSocket:
-              port: grpc
-            periodSeconds: 5
-          volumeMounts:
-            - name: data
-              mountPath: /danube-data
-  volumeClaimTemplates:
-    - metadata:
-        name: data
-      spec:
-        accessModes: ["ReadWriteOnce"]
-        resources:
-          requests:
-            storage: 10Gi
-```
+      clusterIP: None
+      publishNotReadyAddresses: true   # peers must find each other before they are ready
+      selector:
+        app: danube
+      ports:
+        - name: grpc
+          port: 6650
+        - name: raft
+          port: 7650
+    ---
+    apiVersion: policy/v1
+    kind: PodDisruptionBudget
+    metadata:
+      name: danube
+    spec:
+      maxUnavailable: 1
+      selector:
+        matchLabels:
+          app: danube
+    ---
+    apiVersion: apps/v1
+    kind: StatefulSet
+    metadata:
+      name: danube
+    spec:
+      serviceName: danube
+      replicas: 3
+      podManagementPolicy: Parallel    # start all pods together so the seeds can meet
+      selector:
+        matchLabels:
+          app: danube
+      template:
+        metadata:
+          labels:
+            app: danube
+        spec:
+          terminationGracePeriodSeconds: 35   # above Danube's 25s graceful SIGTERM drain
+          containers:
+            - name: danube
+              image: ghcr.io/danube-messaging/danube:latest
+              env:
+                - name: POD_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.name
+                - name: POD_NAMESPACE
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.namespace
+                - name: RUST_LOG
+                  value: danube_broker=info,openraft=warn
+              args:
+                - up
+                - cluster
+                - --data-dir=/danube-data
+                - --listen=0.0.0.0:6650
+                - --metrics-listen=0.0.0.0:9040
+                - --advertised-addr=$(POD_NAME).danube.$(POD_NAMESPACE).svc.cluster.local:6650
+                - --seed-nodes=danube-0.danube.danube.svc.cluster.local:7650,danube-1.danube.danube.svc.cluster.local:7650,danube-2.danube.danube.svc.cluster.local:7650
+              ports:
+                - name: grpc
+                  containerPort: 6650
+                - name: raft
+                  containerPort: 7650
+                - name: metrics
+                  containerPort: 9040
+              readinessProbe:
+                tcpSocket:
+                  port: grpc
+                periodSeconds: 5
+              volumeMounts:
+                - name: data
+                  mountPath: /danube-data
+      volumeClaimTemplates:
+        - metadata:
+            name: data
+          spec:
+            accessModes: ["ReadWriteOnce"]
+            resources:
+              requests:
+                storage: 10Gi
+    ```
 
-### What the flags do
+    If you deploy into a namespace other than `danube`, update the namespace segment in `--seed-nodes` (`danube-0.danube.<namespace>.svc.cluster.local:7650,...`).
 
-- **`--data-dir=/danube-data`**: the Raft log, node identity and WAL live on the pod's own volume. A restarted pod resumes the same node.
-- **`--listen=0.0.0.0:6650`**: accept client, schema registry and admin traffic from other pods.
-- **`--advertised-addr=$(POD_NAME).danube:6650`**: the stable DNS name of the pod. Kubernetes expands `$(POD_NAME)`, and Danube derives the Raft address (`danube-0.danube:7650`) from it.
-- **`--seed-nodes=...`**: the same list on every pod. The peers find each other and the lowest node id bootstraps the cluster. On later restarts the list is ignored and each pod resumes its membership.
+    ### What the flags do
 
-<Aside type="tip">
-  Add `--dry-run` to the `args` of a test pod to print the resolved configuration in its log without starting the node.
-</Aside>
+    - **`--data-dir=/danube-data`**: the Raft log, node identity and WAL live on the pod's own volume. A restarted pod resumes the same node.
+    - **`--listen=0.0.0.0:6650`**: accept client, schema registry and admin traffic from other pods.
+    - **`--advertised-addr=$(POD_NAME).danube.$(POD_NAMESPACE).svc.cluster.local:6650`**: the full Kubernetes FQDN of the pod, reachable from any namespace. Kubernetes expands `$(POD_NAME)` and `$(POD_NAMESPACE)`, and Danube derives the Raft address (`...:7650`) from it.
+    - **`--seed-nodes=...`**: the same list on every pod. The peers find each other and the lowest node id bootstraps the cluster. On later restarts the list is ignored and each pod resumes its membership.
+
+    <Aside type="tip">
+      Add `--dry-run` to the `args` of a test pod to print the resolved configuration in its log without starting the node.
+    </Aside>
+  </TabItem>
+</Tabs>
 
 ## Produce and consume
 
-Clients look up which broker owns a topic and then connect to that broker's advertised address. Pod DNS names resolve inside the cluster, so the easiest test runs the CLI in a pod:
+Clients look up which broker owns a topic and then connect to that broker's advertised address. Pod DNS names resolve inside the cluster, so the easiest test runs the CLI in a pod (replace `danube-core-broker-0` with `danube-0` if you used the raw YAML):
 
 ```bash title="Terminal 1: consume"
-kubectl exec -it -n danube danube-0 -- danube consume /default/test -s test-sub
+kubectl exec -it -n danube danube-core-broker-0 -- danube consume /default/test -s test-sub
 ```
 
 ```bash title="Terminal 2: produce"
-kubectl exec -n danube danube-0 -- danube produce /default/test -m "Hello from Kubernetes" --count 5
+kubectl exec -n danube danube-core-broker-0 -- danube produce /default/test -m "Hello from Kubernetes" --count 5
 ```
 
-Applications running in the cluster connect to `http://danube-0.danube.danube.svc:6650` (or any other pod) the same way.
+Applications running in any namespace inside the cluster connect to `http://danube-core-broker-0.danube-core-broker-headless.danube.svc.cluster.local:6650` (or `http://danube-0.danube.danube.svc.cluster.local:6650` for the raw YAML).
 
 ## Manage the cluster from your machine
 
 Admin commands only need one broker, so a port-forward is enough:
 
 ```bash
-kubectl port-forward -n danube danube-0 6650:6650
+kubectl port-forward -n danube danube-core-broker-0 6650:6650
 ```
 
 ```bash title="In another terminal"
@@ -177,16 +238,34 @@ External clients cannot resolve pod DNS names. Put a gRPC proxy (for example Env
 
 Each broker keeps advertising its pod address internally. Danube clients connect to the proxy and automatically add an `x-danube-broker-url` header with the owning broker's address, so the proxy can route each call to the right pod.
 
-<Aside type="note">
-  Helm charts for Danube and an Envoy proxy live in the [danube_helm](https://github.com/danube-messaging/danube_helm) repository. Check that the chart version matches your Danube release, since older charts start brokers with a mounted config file instead of `danube up` flags.
-</Aside>
+With Helm, install the `danube-envoy` proxy chart and point `danube-core` at its external URL:
+
+```bash
+helm install danube-envoy oci://ghcr.io/danube-messaging/charts/danube-envoy -n danube
+
+PROXY_PORT=$(kubectl get svc danube-envoy -n danube -o jsonpath='{.spec.ports[?(@.name=="grpc")].nodePort}')
+NODE_IP=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+
+helm upgrade danube-core oci://ghcr.io/danube-messaging/charts/danube-core -n danube \
+  --reuse-values \
+  --set broker.externalAccess.connectUrl="http://${NODE_IP}:${PROXY_PORT}"
+```
+
+To add the web dashboard and streamable HTTP MCP endpoint (`/mcp`), install `danube-ui`:
+
+```bash
+helm install danube-ui oci://ghcr.io/danube-messaging/charts/danube-ui -n danube
+```
+
+See the [danube_helm](https://github.com/danube-messaging/danube_helm) repository for chart values, `desiredState` hooks and Kind walkthroughs.
 
 ## Production checklist
 
 - **Security**: add `--auth tls` with certificates mounted from a Secret (`--tls-cert`, `--tls-key`, `--ca-cert`). `--auth auto-tls` with `--seed-nodes` needs the same `ca.pem`, `ca-key.pem` and `jwt.secret` mounted into `<data-dir>/tls/` on every pod before first start. See [Securing a Cluster](/security/securing-a-cluster/).
+- **Graceful restarts & failover**: keep `terminationGracePeriodSeconds: 35` (above Danube's 25s SIGTERM drain deadline) and a `PodDisruptionBudget` (`maxUnavailable: 1`) so voluntary drains keep Raft quorum intact. Adjust `danube cluster load-manager --failover-delay-seconds` (default `32`s) to control how long an unresponsive broker waits before its topics fail over.
 - **Tiered storage**: run `danube cluster storage object-store` after the cluster is up so sealed segments move to S3, GCS or Azure.
 - **Fast disks**: mount a second volume and pass `--wal-dir` to keep the WAL on NVMe.
-- **Metrics**: scrape port `9040` on each pod with Prometheus.
+- **Metrics**: scrape port `9040` on each pod with Prometheus (or enable `prometheus.serviceMonitor.enabled=true` in the Helm chart).
 
 ## Clean up
 

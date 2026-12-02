@@ -119,18 +119,21 @@ Cluster-wide settings (storage, write buffer, WAL, load manager) are changed liv
 
 ## Run a single standalone container
 
-Build the image once and run one node:
+Start one node using the published image with a named volume so data survives restarts:
 
 ```bash
-docker build -t danube:local -f Dockerfile .
-docker run --rm -p 6650:6650 -p 9040:9040 \
-  danube:local up standalone \
+docker run -d --name danube \
+  -p 6650:6650 -p 9040:9040 \
+  -v danube-data:/danube-data \
+  ghcr.io/danube-messaging/danube:latest \
+  up standalone \
   --data-dir /danube-data \
   --listen 0.0.0.0:6650 \
+  --advertised-addr 127.0.0.1:6650 \
   --metrics-listen 0.0.0.0:9040
 ```
 
-Run the `docker build` from the repository root. Released images are also published as `ghcr.io/danube-messaging/danube`.
+Or build the image locally from the repository root (`docker build -t danube:local -f Dockerfile .`) and substitute `danube:local`.
 
 ## Customize the containers
 

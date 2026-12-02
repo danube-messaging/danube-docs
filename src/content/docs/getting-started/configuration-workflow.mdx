@@ -75,6 +75,8 @@ All `danube cluster` commands talk to port `6650` on `127.0.0.1` by default. Use
     ```
 
     Backends for `object-store`: `s3`, `gcs`, `azblob` or `filesystem`. See [Tiered Storage](/durability/tiered-storage/).
+
+    In `local` storage mode (without `shared-fs` or `object-store`), moving reliable topics off a broker leaves their local WAL data behind, so `danube broker unload` and `danube broker rebalance` require `--force` to confirm.
   </TabItem>
   <TabItem label="Write buffer">
     ```bash
@@ -109,14 +111,15 @@ All `danube cluster` commands talk to port `6650` on `127.0.0.1` by default. Use
     # No flags: print the current cluster config
     danube cluster load-manager
 
-    # Weighted placement with balanced automatic rebalancing
+    # Weighted placement with balanced automatic rebalancing and custom failover delay
     danube cluster load-manager \
       --assignment-strategy weighted_load \
       --rebalance true \
-      --profile balanced
+      --profile balanced \
+      --failover-delay-seconds 32
     ```
 
-    Strategies: `fair`, `balanced` (default) and `weighted_load`. Profiles: `conservative`, `balanced` and `aggressive`. See [Load Manager](/architecture/load-manager/).
+    Strategies: `fair`, `balanced` (default) and `weighted_load`. Profiles: `conservative`, `balanced` and `aggressive`. `--failover-delay-seconds` (default `32`) sets how long a broker may stay unresponsive before its topics fail over. See [Load Manager](/architecture/load-manager/).
   </TabItem>
 </Tabs>
 
@@ -175,7 +178,7 @@ Top level:
 - **`shared_fs`**: `root`, optional `force`. Same as `danube cluster storage shared-fs`.
 - **`object_store`**: `backend`, `root`, optional `options` map and `force`. Same as `danube cluster storage object-store`.
 - **`write_buffer`**: `enabled`, `endpoints`, optional `profile`, `wait_replicas`, `wait_timeout_ms`, `on_wait_timeout`, `max_cached_closed_segments`.
-- **`load_manager`**: `assignment_strategy`, `load_report_interval_seconds` and a `rebalancing` block (`enabled`, `aggressiveness`, `check_interval_seconds`, `max_moves_per_hour`, `cooldown_seconds`, `min_brokers_for_rebalance`, `min_topic_age_seconds`, `blacklist_topics`).
+- **`load_manager`**: `assignment_strategy`, `load_report_interval_seconds`, `failover_delay_seconds` and a `rebalancing` block (`enabled`, `aggressiveness`, `check_interval_seconds`, `max_moves_per_hour`, `cooldown_seconds`, `min_brokers_for_rebalance`, `min_topic_age_seconds`, `blacklist_topics`).
 
 Each topic:
 
