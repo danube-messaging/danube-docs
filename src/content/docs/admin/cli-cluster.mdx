@@ -88,6 +88,17 @@ Before removing a voter, make sure the remaining voters still form a majority. A
 
 Unloading moves every topic off a broker so you can upgrade or restart it with no client-visible downtime.
 
+<Aside type="caution" title="Reliable topics on local storage">
+With `local` cluster storage, a reliable topic's stored messages stay on its broker when it moves. `unload` and `rebalance` refuse to move such topics unless you add `--force`, and `--dry-run` lists them as warnings:
+
+```bash
+danube broker unload --broker-id 12345678 --dry-run   # lists the reliable topics at risk
+danube broker unload --broker-id 12345678 --force     # move them anyway
+```
+
+With `shared-fs` or `object-store` storage, every topic moves with its history and `--force` is never needed.
+</Aside>
+
 <Steps>
 1. **Preview** which topics will move:
    ```bash
@@ -121,6 +132,10 @@ danube broker rebalance --max-moves 10
 # 4. Check again
 danube broker balance
 ```
+
+Send these commands to the leader broker (`danube cluster status` shows it): only the leader has up-to-date load rankings.
+
+With `local` cluster storage, `rebalance` refuses when it plans a move and a reliable topic could be picked. Add `--force`, or blacklist those topics so rebalancing leaves them alone (see below).
 
 To let the cluster do this on its own, turn on automated rebalancing (see [tune the load manager](#tune-the-load-manager)).
 
@@ -235,6 +250,9 @@ danube cluster load-manager --rebalance true --profile conservative
 danube cluster load-manager --max-moves-per-hour 5 --cooldown-seconds 120 \
   --min-brokers 3 --min-topic-age-seconds 600
 
+# Wait 2 minutes before moving the topics of an unresponsive broker (default 32s)
+danube cluster load-manager --failover-delay-seconds 120
+
 # Never move these topics
 danube cluster load-manager --blacklist-topics "/system/*,/critical/*"
 danube cluster load-manager --blacklist-topics "/critical/*" --replace-blacklist   # replace it
@@ -243,6 +261,7 @@ danube cluster load-manager --replace-blacklist                                 
 
 - **Strategies**: `fair`, `balanced`, `weighted_load`.
 - **Profiles**: `conservative`, `balanced`, `aggressive` set the check interval, moves per hour and cooldown together.
+- **Failover delay**: how long an unresponsive broker keeps its topics before they move (default 32 seconds). Raise it if your brokers restart slowly, for example pods that are rescheduled with their volume.
 
 Run it with no flags to print the current `load_manager` settings. The scoring is explained in [Load Manager](/architecture/load-manager/).
 

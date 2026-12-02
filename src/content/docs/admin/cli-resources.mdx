@@ -58,6 +58,14 @@ danube topic create /default/raw --dispatch-strategy reliable
 
 See [Stream Intents](/concepts/stream-intents/) for every setting each intent applies.
 
+In a cluster that uses `local` storage, creating a reliable topic prints a warning:
+
+```text
+warning: Data of this reliable topic is stored only on its broker. If the topic moves to another broker (unload, rebalance, broker stop or failure), its stored messages are lost. ...
+```
+
+The topic works normally. The warning is a reminder that its messages cannot follow it to another broker. Switch to `shared-fs` or `object-store` storage to remove the risk (see [Persistence](/concepts/persistence/)). Standalone and edge nodes never warn: their topics never move.
+
 ## Inspect a topic
 
 ```bash
@@ -160,7 +168,14 @@ danube topic storage-mode /default/events --mode local --force
 Unloading releases a topic from its current broker so the load manager can assign it to a different one.
 
 ```bash
+danube topic unload /default/orders --dry-run   # what would happen
 danube topic unload /default/orders
+```
+
+Moving a topic never deletes its stored messages. With `local` cluster storage, though, a reliable topic's messages stay on the old broker, so `unload` refuses unless you add `--force`:
+
+```bash
+danube topic unload /default/orders --force
 ```
 
 ## Delete things
@@ -169,6 +184,8 @@ danube topic unload /default/orders
 danube topic subscription delete /default/orders --subscription old-sub
 danube topic delete /default/orders
 ```
+
+`topic delete` is the only command that deletes a topic's stored messages and consumer positions. A topic created again with the same name starts empty, and its subscriptions start fresh.
 
 ## Register and evolve a schema
 

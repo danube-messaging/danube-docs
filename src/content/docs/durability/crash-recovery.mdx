@@ -11,6 +11,7 @@ A broker crash should cost you nothing you were not willing to lose. This page s
 
 - **Same disk comes back** (process crash, OOM kill, pod restart on the same volume): nothing is lost. The broker replays its local WAL and carries on.
 - **Disk is gone** (spot instance reclaimed, diskless pod): messages that were already exported are safe. Messages that were not yet exported survive only if the Valkey write buffer is on.
+- **In a cluster, timing matters.** A broker that stays down longer than the **failover delay** (default 32 seconds) loses its topics to other brokers. With shared storage they continue from the exported history. With `local` storage the new owner cannot read the older messages: they stay on the broker that was down. Give restarting brokers more time with `danube cluster load-manager --failover-delay-seconds 120`.
 
 The gap Valkey closes is small but real: by default a WAL file is exported when it rotates at 512 MiB, so on a busy topic that window can be minutes of data.
 
@@ -63,7 +64,7 @@ The exposure window depends on WAL rotation (`--rotate-max-bytes`, default 512 M
 
 ## Planned topic moves are different
 
-When a topic moves between brokers on purpose (rebalancing, draining a node), no data is at risk:
+When a topic moves between brokers on purpose (rebalancing, draining a node) and the cluster uses **shared storage** (`shared-fs` or `object-store`), no data is at risk:
 
 <Steps>
 
@@ -78,6 +79,19 @@ When a topic moves between brokers on purpose (rebalancing, draining a node), no
 </Steps>
 
 Details: [Reliable Topic Move](/architecture/reliable-topic-move/).
+
+<Aside type="caution" title="Local storage">
+With `local` cluster storage there is no export: a reliable topic's stored messages stay on the broker that wrote them. That is why `danube topic unload`, `danube broker unload` and `danube broker rebalance` refuse to move such topics unless you add `--force`, and why automatic rebalancing skips them.
+</Aside>
+
+## Stopping brokers
+
+A broker that receives SIGTERM (`docker stop`, Kubernetes pod shutdown, Ctrl-C) always saves consumer positions and exits within 25 seconds. A second signal exits at once.
+
+- **Other active brokers exist:** it drains, handing its topics to them. With `local` storage, reliable topics move without their stored messages (the broker logs a warning).
+- **No other active broker** (a single-node cluster, or the last broker standing): nobody could take the topics, so it keeps them. It closes storage cleanly, and after the restart every topic is served again with its backlog.
+
+Standalone and edge nodes always keep their topics.
 
 ## What each setup survives
 

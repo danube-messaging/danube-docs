@@ -243,6 +243,7 @@ Run with no flags to print the current `load_manager` settings.
 
 - `--assignment-strategy <fair|balanced|weighted_load>`: placement of new topics.
 - `--load-report-interval-seconds <N>`: how often brokers report load.
+- `--failover-delay-seconds <N>`: how long an unresponsive broker keeps its topics before they move to other brokers. Default 32 (the registration TTL); lower values fail over at the TTL.
 - `--rebalance <true|false>`: automated rebalancing on or off.
 - `--profile <conservative|balanced|aggressive>`: preset for check interval, moves per hour and cooldown.
 - `--check-interval-seconds <N>`, `--max-moves-per-hour <N>`, `--cooldown-seconds <N>`: override the preset.
@@ -298,6 +299,7 @@ write_buffer:
 load_manager:
   assignment_strategy: balanced  # fair | balanced | weighted_load
   load_report_interval_seconds: 30
+  failover_delay_seconds: 32
   rebalancing:
     enabled: false
     aggressiveness: balanced     # conservative | balanced | aggressive

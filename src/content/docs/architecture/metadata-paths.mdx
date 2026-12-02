@@ -21,7 +21,14 @@ You rarely touch these keys directly. Cluster settings under `/cluster/config/*`
 - **`/cluster/register/{broker_id}`**: broker registration with `broker_url`, `connect_url`, `admin_addr` (`https://` with TLS, `http://` otherwise) and optional `prom_exporter`. Written at startup with a TTL, removed on graceful shutdown.
 - **`/cluster/brokers/{broker_id}/state`**: lifecycle state `active`, `draining` or `drained`, with a reason such as `lakehouse_only` (nodes started with `--role lakehouse`), `stale_restart` or `sigterm_drain`. The Load Manager only assigns topics to `active` brokers.
 - **`/cluster/brokers/{broker_id}/{namespace}/{topic}`**: topic-to-broker assignment. Each broker watches its own prefix to load and unload topics.
-- **`/cluster/unassigned/{namespace}/{topic}`**: topics waiting for placement. The Load Manager watches this prefix.
+- **`/cluster/unassigned/{namespace}/{topic}`**: a topic waiting for placement or in the middle of a move. The Load Manager watches this prefix. Markers are written with compare-and-swap, and every marker except an empty one has a unique `id`. The `reason` says what is happening:
+  - empty (`null`): a new topic, or a topic whose broker failed;
+  - `unload` or `rebalance`: a move, with `from_broker`, an optional `to_broker` hint and `ready` (set once the old owner has sealed the topic);
+  - `reclaim`: a broker restarted in the middle of its own unload and takes the topic back;
+  - `drain_redirect`: a topic handed over by a broker shutting down;
+  - `assigning`: the leader has claimed the topic and is writing its assignment;
+  - `done`: short-lived, the leader is removing the marker.
+- **`/cluster/deleting/{namespace}/{topic}`**: an explicit `danube topic delete` in progress, with the `owner` broker. Only the owner deletes the topic's stored data, then removes this key. If the owner never comes back, the leader cleans up after 10 minutes (at once when the topic had no owner).
 
 ## Load balancing
 

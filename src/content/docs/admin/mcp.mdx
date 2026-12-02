@@ -193,6 +193,8 @@ Destructive tools refuse to run unless the call includes `confirm_destructive: t
 
 <Aside type="tip">
 `trigger_rebalance`, `unload_broker` and `apply_desired_state` accept `dry_run: true`, so the assistant can show you the exact plan before asking for confirmation.
+
+MCP never forces a move that would leave data behind. With `local` cluster storage, `trigger_rebalance`, `unload_broker` and `unload_topic` refuse to move reliable topics, because their stored messages would stay on the old broker. The dry run and the error name those topics. To move them anyway, run the CLI yourself with `--force`.
 </Aside>
 
 ## Tools by category

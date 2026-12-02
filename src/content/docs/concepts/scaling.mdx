@@ -134,6 +134,18 @@ danube broker rebalance             # do it
 danube broker balance               # check the result
 ```
 
+<Aside type="caution" title="Reliable topics need shared storage to move">
+Topics move without copying data: the new owner reads older messages from shared storage. With `local` cluster storage, a reliable topic's stored messages stay on its broker when it moves. Creating such a topic prints a warning, `rebalance` and `unload` refuse to move it unless you add `--force`, and automatic rebalancing skips it.
+
+Before you scale a cluster with reliable topics, switch to shared storage:
+
+```bash
+danube cluster storage shared-fs --root /mnt/danube-shared
+```
+
+See [Persistence](/concepts/persistence/).
+</Aside>
+
 <Aside type="caution">
 A `--join` node needs its own `--admin-listen`. Its shared `--listen` port only opens after it becomes a member, so `danube cluster node add --node-addr` must point at the admin port.
 </Aside>
@@ -184,6 +196,8 @@ Move the work off a broker before you stop it, so clients never lose their topic
    danube broker unload --broker-id 12345678 --max-parallel 5
    ```
 
+   With `local` cluster storage, the dry run lists the reliable topics whose stored messages would stay behind, and the unload refuses until you add `--force`.
+
 2. **Remove it from Raft membership.**
 
    ```bash
@@ -204,6 +218,8 @@ danube broker activate --broker-id 12345678 --reason maintenance-done
 ```
 
 Moving a single topic is also possible: `danube topic unload /default/clicks` releases it so the Load Manager places it again.
+
+Stopping a broker with SIGTERM also moves its topics to the other active brokers. If no other broker is active, it keeps them and serves them again after a restart. See [Stopping brokers](/durability/crash-recovery/#stopping-brokers).
 
 ## Next steps
 

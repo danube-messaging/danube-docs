@@ -52,7 +52,7 @@ danube up cluster --data-dir /var/lib/danube --wal-dir /mnt/nvme-wal --single-no
 
 <Tabs>
   <TabItem label="Local only">
-    The WAL is the only copy. Good for development, single nodes, and edge.
+    The WAL is the only copy. Good for development, single nodes, and edge. In a multi-broker cluster, a reliable topic's messages stay on the broker that wrote them, so moving the topic needs `--force` (see [What happens when a topic moves](#what-happens-when-a-topic-moves)).
 
     ```bash
     danube cluster storage local
@@ -171,7 +171,14 @@ When the Load Manager or an operator moves a topic to another broker:
 1. The old owner seals the topic and records the last committed offset.
 2. The new owner reads the topic's intent and storage mode from Raft and continues at the next offset.
 
-Consumers keep their positions. Details: [Reliable topic move](/architecture/reliable-topic-move/).
+Consumers keep their positions. A move never deletes stored messages: only `danube topic delete` does.
+
+Where the older messages can be read from depends on the cluster storage:
+
+- **`shared-fs` or `object-store`**: the history is shared, so the new owner serves all of it.
+- **`local`**: the history stays on the old broker. The new owner continues at the next offset, but cannot serve older messages. That is why `topic unload`, `broker unload` and `broker rebalance` ask for `--force` before moving reliable topics, and automatic rebalancing skips them.
+
+Details: [Reliable topic move](/architecture/reliable-topic-move/).
 
 ## Next steps
 

@@ -38,6 +38,10 @@ This page covers internals. For day-to-day operations see [CLI: Cluster & Broker
 
 Only the Raft leader runs placement logic. Followers publish load reports and act on assignment changes, but never decide placement themselves.
 
+<Aside type="tip">
+Rankings live on the leader. Send `danube broker balance` and `danube broker rebalance` to the leader (`danube cluster status` shows it). A follower can report stale numbers.
+</Aside>
+
 ## Load reports
 
 Every broker writes a load report to the Raft metadata store every `load_report_interval_seconds` (default 30). The leader turns these reports into broker rankings.
@@ -98,17 +102,25 @@ score = (weighted_topic_load × 0.3) + (CPU × 0.35) + (Memory × 0.35)
 1. **Unassigned marker.** The broker that creates the topic writes `/cluster/unassigned/{namespace}/{topic}`.
 2. **Leader notices.** The leader watches `/cluster/unassigned/` and starts the assignment.
 3. **Rank brokers.** The leader scores every active broker with the configured strategy.
-4. **Select a broker.** It takes the least-loaded broker. Brokers within 10% of the minimum score (exactly equal when scores are below 10) are rotated round-robin so topics spread out.
-5. **Write the assignment** to `/cluster/brokers/{broker_id}/{namespace}/{topic}`.
-6. **Load the topic.** The target broker sees the new key under its prefix, creates the topic and starts serving clients.
-7. **Clean up.** The leader deletes the marker and updates its in-memory usage, so the next placement already counts this topic.
+4. **Select a broker.** It takes the least-loaded broker. Brokers within 10% of the minimum score (exactly equal when scores are below 10) are rotated round-robin so topics spread out. Right after a leader change, before any load report has arrived, it picks the broker with the fewest topics.
+5. **Claim the marker.** The leader swaps the marker to `reason: assigning` with the chosen broker, then checks again that the topic has no owner. Only one claim can win, so a topic never gets two owners, even across a leader change.
+6. **Write the assignment** to `/cluster/brokers/{broker_id}/{namespace}/{topic}`.
+7. **Load the topic.** The target broker sees the new key under its prefix, creates the topic and starts serving clients.
+8. **Clean up.** The leader removes the marker and updates its in-memory usage, so the next placement already counts this topic.
 
 </Steps>
 
 ### Special cases
 
-- **Manual unload**: the marker carries a `from_broker` hint, and the leader excludes that broker as a target. Unload needs at least two active brokers.
-- **Broker failure**: when a broker's registration disappears, the leader removes its assignments and writes an unassigned marker per topic. The normal pipeline spreads them over healthy brokers.
+- **Manual unload**: the marker carries a `from_broker` hint, and the leader excludes that broker as a target. The leader waits until the old owner has sealed the topic before it assigns the new one. Unload needs at least two active brokers.
+- **Broker failure**: when a broker's registration expires and it stays unresponsive for the **failover delay** (`--failover-delay-seconds`, default 32), the leader removes its assignments and writes an unassigned marker per topic. The normal pipeline spreads them over healthy brokers. A broker that comes back sooner keeps its topics, and the leader never fails over its own topics.
+
+### Recovering interrupted moves
+
+A move can be cut short: a broker restarts in the middle of an unload, or the leader changes during an assignment. Two mechanisms finish the work, so no topic stays without an owner:
+
+- **At startup**, a broker takes back its own unfinished unloads (an unload cannot survive a restart of the broker running it), and finishes deletions addressed to it.
+- **On the leader**, a reconciler runs when the broker becomes leader, then every 10 seconds. It completes markers nobody acted on, applies the failover delay, gives a marker to topics that have neither an owner nor a marker, and cleans up deletions whose broker never came back.
 - **Equal loads**: identical scores are rotated round-robin, so an idle cluster does not pile every topic on one node.
 
 ## Automated rebalancing
@@ -180,9 +192,9 @@ load_score = (byte_rate_MBps × 0.5) + (producers + consumers) × 0.3
 
 <Steps>
 
-1. Write an unassigned marker with `reason: rebalance`, `from_broker` and a `to_broker` hint.
-2. Delete the source assignment. The source broker seals the topic, drains in-flight messages and unloads it.
-3. The leader honors the `to_broker` hint if that broker is still active and writes the new assignment.
+1. Write an unassigned marker with `reason: rebalance`, `from_broker` and a `to_broker` hint. If the topic already has a marker (it is moving or being assigned), the move is skipped.
+2. Delete the source assignment. The source broker seals the topic, drains in-flight messages, unloads it and marks the move as ready.
+3. Once the move is ready, the leader honors the `to_broker` hint if that broker is still active and writes the new assignment.
 4. The target broker loads the topic and starts serving.
 5. The move is recorded at `/cluster/rebalancing_history/{timestamp}` for rate limiting, cooldowns and audit.
 
@@ -197,6 +209,7 @@ For reliable topics, steps 2 and 4 follow the [reliable topic move](/architectur
 - **Cooldown**: `cooldown_seconds` pause between moves, plus a per-topic re-move cooldown.
 - **Minimum cluster size**: no rebalancing below `min_brokers_for_rebalance` (default 2) brokers.
 - **Blacklist**: protected topics never move.
+- **Local storage**: with `local` cluster storage, reliable topics never move automatically, because their stored messages would stay behind. See [Reliable Topic Move](/architecture/reliable-topic-move/).
 - **Leader only**: placement decisions are made in one place.
 - **Active brokers only**: draining or drained brokers are never targets.
 - **Graceful unload**: seal, drain, unload, the same path as a manual move.
@@ -212,6 +225,7 @@ Settings live in Raft at `/cluster/config/load_manager` and every broker hot-rel
 danube cluster load-manager \
   --assignment-strategy balanced \
   --load-report-interval-seconds 30 \
+  --failover-delay-seconds 32 \
   --rebalance true \
   --profile balanced \
   --min-brokers 2 \
@@ -222,6 +236,7 @@ danube cluster load-manager \
 
 - **`--assignment-strategy`**: `fair`, `balanced` or `weighted_load`
 - **`--load-report-interval-seconds`**: how often brokers publish load reports
+- **`--failover-delay-seconds`**: how long a broker may stay unresponsive before its topics move to other brokers (default 32, the registration TTL). Raise it to give a restarting broker, for example a rescheduled pod that keeps its volume, time to come back and keep its topics. Values at or below 32 fail over at the TTL.
 - **`--rebalance true|false`**: turn automated rebalancing on or off
 - **`--profile`**: `conservative`, `balanced` or `aggressive` preset
 - **`--check-interval-seconds`, `--max-moves-per-hour`, `--cooldown-seconds`**: override single values; they win over `--profile` in the same command
@@ -239,6 +254,7 @@ Run `danube cluster load-manager` with no flags to print the current live `load_
 load_manager:
   assignment_strategy: balanced        # fair | balanced | weighted_load
   load_report_interval_seconds: 30
+  failover_delay_seconds: 32           # how long an unresponsive broker keeps its topics
 
   rebalancing:
     enabled: false                     # start disabled, enable after testing
@@ -273,6 +289,8 @@ danube broker rebalance --dry-run        # show proposed moves
 danube broker rebalance --max-moves 3    # execute up to 3 moves
 danube topic unload /default/orders      # move one specific topic
 ```
+
+With `local` cluster storage, `rebalance` and `unload` refuse to move reliable topics, because their stored messages would stay behind. `--dry-run` lists those topics as warnings. Add `--force` to move them anyway, or blacklist them so `rebalance` leaves them alone.
 
 <Aside type="tip">
 Start with `balanced` placement and rebalancing off. Watch `danube_cluster_imbalance_cv` for a while, then enable the `conservative` profile before trying anything faster.

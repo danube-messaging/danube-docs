@@ -17,6 +17,24 @@ danube broker unload --broker-id 12345678 --dry-run
 This page covers internals. For operational commands see [CLI: Cluster & Brokers](/admin/cli-cluster/).
 </Aside>
 
+<Aside type="caution" title="Local storage: the data stays behind">
+Everything below assumes **shared storage** (`shared-fs` or `object-store`), where every broker can read a topic's history. With `local` cluster storage, a reliable topic's stored messages stay on the broker that wrote them. The new owner continues at the next offset, but cannot read the older messages.
+
+Danube makes this visible instead of moving data:
+
+- creating a reliable topic prints a warning;
+- `topic unload`, `broker unload` and `broker rebalance` refuse such moves unless you add `--force` (`--dry-run` lists the topics);
+- automatic rebalancing skips them.
+
+See [How storage modes differ](#how-storage-modes-differ).
+</Aside>
+
+## A move never deletes data
+
+Unload, rebalance, drain and failover only change **who owns** a topic. The old owner releases it and deletes nothing: no WAL files, no segments, no consumer positions.
+
+Stored messages are deleted only by `danube topic delete`.
+
 ## The idea in one paragraph
 
 Danube never ships an in-memory topic object between brokers. The old owner **seals** the topic and makes its history durable, then the new owner **rebuilds** the topic from metadata. Two boundaries are preserved: the **last committed offset** on the old owner and the **durable history frontier** readers can rely on. Everything else (cache, local WAL files, producer connections) is transient and rebuilt.
@@ -57,9 +75,8 @@ The persistence metadata for a topic looks like this (under the `/danube` storag
 2. Capture `last_committed_offset`.
 3. Shut down the WAL cleanly.
 4. Stop the background segment exporter and deleter.
-5. Export any local WAL history that is not durable yet.
-6. Clear the broker-local WAL directory.
-7. Write the sealed marker into metadata.
+5. **Shared storage only:** export any local WAL history that is not durable yet, then clear the broker-local WAL directory.
+6. Write the sealed marker into metadata.
 
 </Steps>
 
@@ -96,13 +113,24 @@ This is the history the new owner and late readers depend on.
 
 <Steps>
 
-1. **Sealed marker present**: resume at `last_committed_offset + 1`. This is the path for every planned move.
-2. **Local WAL still on disk**: the WAL recovers from its own checkpoint (a normal restart).
+1. **Sealed marker present**: resume at `last_committed_offset + 1`. This is the path for every planned move. In `local` mode, a broker that gets back a topic it sealed itself continues its own WAL, which is still on disk.
+2. **Local WAL still on disk**: the WAL recovers from its own checkpoint (a normal restart). In shared modes this happens only if the local WAL is not older than the durable history (see below).
 3. **Valkey write buffer has data**: replay buffered, not-yet-exported messages into a fresh WAL (crash recovery).
 4. **Durable segment catalog** (`shared-fs` / `object-store` only): resume at the latest segment's `end_offset + 1`.
 5. **Nothing found**: start an empty topic at offset `0`.
 
 </Steps>
+
+### A topic that comes back to an earlier broker
+
+A broker that lost a topic (a failover, a long pause) keeps its local WAL files, because they may hold messages that were never exported. If the topic later returns to that broker, those files may belong to an **older history**: another broker wrote newer offsets in the meantime.
+
+Danube never mixes the two. When the local WAL ends before the durable history (shared modes), or does not match the sealed offset written by another broker, the old WAL directory is **moved aside**, not deleted:
+
+```text
+wal/default/orders/                  <- fresh WAL, continues after the durable history
+wal/default/orders.stale-1764670000  <- the older files, kept for inspection
+```
 
 ### Hot cutover
 
@@ -137,9 +165,9 @@ The old broker stops producers and exports everything before handing off, so the
 
 ## How storage modes differ
 
-The protocol is the same in every mode. What changes is when durable history gets written.
+The seal and the offsets work the same in every mode. What changes is where the history lives, and whether the new owner can read it.
 
-- **`local`**: no background export loop. Segments are exported during the seal, so this mode leans hardest on the seal step.
+- **`local`**: no durable store. The WAL stays on the broker that wrote it, also after the seal. A reliable topic that moves keeps its offsets, but the new owner cannot read the older messages, and they come back only if the topic returns to that broker. Moves of reliable topics need `--force`, and automatic rebalancing skips them.
 - **`shared-fs`**: WAL is staged locally and a background loop keeps publishing sealed segments. At move time most history is already shared; the seal exports only the tail.
 - **`object-store`**: like `shared-fs`, but segments go to S3, GCS or Azure Blob via OpenDAL. History is broker-independent before the move even starts.
 
@@ -147,7 +175,7 @@ Switch modes live with `danube cluster storage local|shared-fs|object-store`.
 
 ## Walkthrough: moving a topic at offset 21
 
-Start: broker A accepted offsets `0..21`, a consumer acked through `13`, durable history covers `0..21`.
+Shared storage. Start: broker A accepted offsets `0..21`, a consumer acked through `13`, durable history covers `0..21`.
 
 <Steps>
 
