@@ -33,7 +33,7 @@ danube produce /default/orders -m 'order' --count 10 --interval 100
 Add a consumer with `-s audit` before producing and it receives all 10 messages as well, because it is a different subscription.
 
 <Aside type="note">
-A new subscription starts at the end of the topic, so start consumers before you produce. `danube produce` follows the existing topic's dispatch strategy, so reliable topics need no extra flag.
+A new subscription starts at the end of the topic, so start consumers before you produce, or create the subscription with `--initial-position earliest` to also read what the topic already holds (see [below](#start-at-the-oldest-message)). `danube produce` follows the existing topic's dispatch strategy, so reliable topics need no extra flag.
 </Aside>
 
 ## Choose a subscription type
@@ -228,6 +228,29 @@ danube topic dlq replay /default/orders --subscription payment-workers --max-mes
 ```
 
 Replay strips the diagnostic headers and adds `x-danube-replayed-from-dlq` and `x-danube-replayed-subscription`. Use `--dlq-topic` to read from a specific DLQ instead of the subscription's configured one.
+
+## Start at the oldest message
+
+A new subscription reads only the messages published after it is created. To also read what the topic already holds, create it with the earliest position:
+
+```bash
+danube consume /default/orders -s billing --initial-position earliest
+```
+
+```rust
+let mut consumer = client
+    .new_consumer()
+    .with_topic("/default/orders")
+    .with_consumer_name("billing-1")
+    .with_subscription("billing")
+    .with_initial_position(InitialPosition::Earliest)
+    .build()?;
+```
+
+- **Earliest** starts at the oldest message the topic still retains: local WAL, Valkey write buffer and exported segments, on every partition. Use it when topics are created on first publish and workers subscribe later, so nothing published in between is missed.
+- **Latest** (the default) starts at the end of the topic.
+- **Only for a new subscription.** The position is used when the subscription is created. A consumer that joins an existing subscription, or reconnects to it, continues from the subscription's position and never rewinds it. To move an existing subscription, seek it (below).
+- **Reliable topics only.** A non-reliable topic keeps no history, so `Earliest` on it fails at once with `FailedPrecondition`.
 
 ## Rewind or skip ahead
 

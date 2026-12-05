@@ -16,7 +16,7 @@ danube produce /default/events -m 'hello'
 ```
 
 <Aside type="caution">
-Start the consumer first. A new subscription on a reliable topic begins at the end of the stream, so messages sent before it exists are not delivered to it.
+Start the consumer first. A new subscription on a reliable topic begins at the end of the stream, so messages sent before it exists are not delivered to it, unless you create it with `--initial-position earliest` ([below](#read-what-a-topic-already-holds)).
 </Aside>
 
 ## Send your first message to a reliable topic
@@ -92,6 +92,17 @@ danube consume /default/events -s per-user  --type key-shared
 - **`key-shared`**: each key sticks to one consumer.
 
 Run the same command in two terminals to watch how each type distributes messages. Details in [Subscriptions](/concepts/subscriptions/).
+
+## Read what a topic already holds
+
+```bash
+# A new subscription that starts at the oldest retained message
+danube consume /default/orders -s replay --initial-position earliest --limit 100 -o jsonl
+```
+
+- **`--initial-position`**: `latest` (default) reads only new messages, `earliest` starts at the oldest message the topic retains.
+- It applies only when the subscription is created. An existing subscription keeps its position: use `danube topic subscription seek` to move it.
+- `earliest` needs a reliable topic. On a non-reliable topic the command fails with `FailedPrecondition`.
 
 ## Read a few messages for a script
 

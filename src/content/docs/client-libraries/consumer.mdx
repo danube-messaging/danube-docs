@@ -132,7 +132,7 @@ while True:
 </Tabs>
 
 <Aside type="tip">
-Ack only after processing succeeds. On reliable topics, unacked messages are redelivered. A brand-new subscription on a reliable topic starts at the end of the topic, so subscribe before you start producing.
+Ack only after processing succeeds. On reliable topics, unacked messages are redelivered. A brand-new subscription on a reliable topic starts at the end of the topic, so subscribe before you start producing, or create it with `with_initial_position(InitialPosition::Earliest)` to also read the messages the topic already holds.
 </Aside>
 
 ## Rust builder methods
@@ -147,6 +147,7 @@ Optional:
 
 - **with_subscription_type(SubType)**: `Exclusive`, `Shared`, `FailOver` or `KeyShared`. Defaults to `Shared`.
 - **with_key_filter(glob)** / **with_key_filters(vec)**: only for `KeyShared`, see [Key-Shared](/client-libraries/key-shared/).
+- **with_initial_position(InitialPosition)**: where a new subscription starts. `Latest` (default) reads only new messages, `Earliest` the oldest message the topic retains, on every partition. Used only when the subscription is created; an existing one keeps its position. `Earliest` needs a reliable topic and fails with `FailedPrecondition` otherwise. See [Subscriptions](/concepts/subscriptions/#start-at-the-oldest-message).
 - **with_options(ConsumerOptions)**: retry and backoff settings.
 
 Consumer methods:
