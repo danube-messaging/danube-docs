@@ -156,7 +156,7 @@ Consumer methods:
 - **ack(&msg)**: confirm processing.
 - **nack(&msg, delay_ms, reason)**: reject and ask for redelivery.
 - **extend_lease**, **report_progress**, **cancel_task_tree**: agent primitives, see [below](#keep-long-tasks-alive-rust).
-- **close()**: stop background tasks and health checks.
+- **close()**: stop background tasks and health checks, and remove the consumer from the broker.
 
 ## Pick a subscription type
 
@@ -191,6 +191,7 @@ while let Some(message) = stream.recv().await {
     println!("offset:   {}", message.msg_id.topic_offset);
     println!("producer: {}", message.producer_name);
     println!("key:      {:?}", message.routing_key);
+    println!("attempt:  {}", message.delivery_count); // 1 = first delivery
 
     for (key, value) in &message.attributes {
         println!("  {key}: {value}");
@@ -304,6 +305,17 @@ while True:
 
 What happens next depends on the subscription's failure policy: retry after backoff while attempts remain, then apply the poison policy (dead-letter, drop or block). See [Dispatch Strategies](/concepts/dispatch-strategies/).
 
+The redelivered message has a higher `delivery_count`, so a handler can change course on later attempts:
+
+```rust title="Act on the attempt number"
+if message.delivery_count > 1 {
+    // A retry: resume from message.checkpoint_b64(), or check whether the
+    // first attempt already applied its side effects.
+}
+```
+
+`delivery_count` is a best-effort hint: it starts again at 1 after a broker restart or a topic move, so do not rely on `== 1` meaning "never processed".
+
 ### Consume a partitioned topic
 
 Nothing changes in your code. Use the base topic name and the client subscribes to every partition, merging them into one stream.
@@ -394,7 +406,9 @@ if let Some(root_id) = message.root_msg_id() {
 consumer.close().await;
 ```
 
-`close()` stops the background receive tasks and health checks for every partition.
+`close()` stops the background receive tasks and health checks for every partition and tells the broker the consumer is gone. A fail-over standby takes over at once, and an exclusive subscription accepts a new consumer.
+
+A consumer that stops without `close()` (a crash, a lost network) is removed by the broker after 30s without a stream or health check. Its unacked messages are delivered again either way.
 
 ## Next steps
 

@@ -40,7 +40,7 @@ A new subscription starts at the end of the topic, so start consumers before you
 
 <CardGrid>
   <Card title="Exclusive" icon="document">
-    One consumer only. A second consumer with the same subscription name is rejected.
+    One consumer only. A consumer with another name is rejected while the current one is connected, and accepted once it closes or has been gone for 30s.
 
     - Strict order.
     - Use it for sequential workflows and single readers.
@@ -54,7 +54,7 @@ A new subscription starts at the end of the topic, so start consumers before you
     - CLI: `-t shared` (the CLI default)
   </Card>
   <Card title="Fail-over" icon="approve-check">
-    Many consumers, one active. If it disconnects, the next one takes over.
+    Many consumers, one active: the first to open its stream. If it disconnects or closes, a connected standby takes over and receives its unacked messages again, in order.
 
     - Strict order plus a hot standby.
     - Use it for critical single-reader services.
@@ -79,6 +79,22 @@ let mut consumer = client
     .with_subscription("workers")
     .with_subscription_type(SubType::Shared) // Exclusive, Shared, FailOver, KeyShared
     .build()?;
+```
+
+## When a consumer leaves
+
+The subscription and its saved position stay when consumers come and go. What happens to the consumer itself:
+
+- **`close()`**: the client tells the broker, and the consumer is removed at once. `danube consume` does this on `--limit`, Ctrl-C and SIGTERM.
+- **Crash or lost network**: the consumer is removed after 30s with no open stream and no health check. Until then it still counts against consumer limits, and an exclusive subscription still belongs to it.
+- **Its unacked messages** (reliable topics) are delivered again: to the other consumers of a Shared subscription, to the standby of a fail-over subscription, and to the remaining consumers of a Key-Shared subscription, in key order. With no consumer left, they wait for the next one.
+
+```bash
+# Terminal 1 and 2: fail-over pair; the first to start is active
+danube consume /default/orders -s billing -t fail-over
+danube consume /default/orders -s billing -t fail-over
+
+# Stop terminal 1 with Ctrl-C: terminal 2 takes over right away
 ```
 
 ## Key-Shared
@@ -136,6 +152,8 @@ On reliable topics, a consumer must `ack` each message. If it calls `nack`, or d
 ```text
 deliver ─► nack / timeout ─► wait (backoff) ─► redeliver ... ─► max retries reached ─► poison policy
 ```
+
+Each delivered message carries `delivery_count`: 1 on the first delivery, 2 on the first redelivery, and so on. A send to a consumer that then left without acking counts too. Use it to resume from a checkpoint, check for a duplicate, or log `attempt 3`. It is a best-effort hint ("at least this many attempts"): the count lives in broker memory and starts again at 1 after a broker restart or a topic move.
 
 ### Failure policy fields
 

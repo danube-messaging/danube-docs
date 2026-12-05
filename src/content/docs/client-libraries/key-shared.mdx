@@ -330,6 +330,7 @@ When several consumers match the same key, consistent hashing picks one of them.
 
 - **One in-flight message per key** (reliable topics): the next message for a key waits until the previous one is acked. Other keys keep flowing.
 - **Smooth rebalancing**: when a consumer joins or leaves, only about 1/N of keys move. The rest stay where they are.
+- **Nothing lost when a consumer leaves**: its unacked messages go to the remaining consumers, in key order. With no consumer left, they wait for the next one.
 - **Unmatched keys are skipped**: if no consumer's filters match a key, this subscription skips the message and moves on. Other subscriptions still see it.
 - **Same ack and nack rules** as any other subscription, see the [Consumer guide](/client-libraries/consumer/#reject-a-message-nack).
 

@@ -55,6 +55,7 @@ Every delivered message (`StreamMessage`) has these fields:
 - **`routing_key`**: optional key used by [Key-Shared](/concepts/subscriptions/#key-shared) subscriptions and partition routing. If missing, the producer name is used.
 - **`schema_id`** and **`schema_version`**: which schema the payload follows, if any.
 - **`subscription_name`**: set by the broker on delivery, so acks go to the right subscription.
+- **`delivery_count`**: set by the broker on delivery. 1 on the first delivery, 2 on the first redelivery, and so on. A best-effort hint that starts again at 1 after a broker restart or a topic move; always 1 on non-reliable topics, 0 from older brokers. See [Handle failing messages](/concepts/subscriptions/#handle-failing-messages).
 - **`request_id`**: an id for tracking the publish request.
 
 ### Message ID

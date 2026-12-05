@@ -60,11 +60,11 @@ Consumers can declare glob patterns at subscribe time to limit which keys they r
 - **`eu-west-?`**: `eu-west-1`, `eu-west-2`, ...
 - **`*`**: everything, same as no filter
 
-Matching uses iterative backtracking, no regex. A key that matches no consumer is skipped and its offset is treated as acked so the cursor keeps moving.
+Matching uses iterative backtracking, no regex. A key that matches no consumer's filters is skipped and its offset is treated as acked so the cursor keeps moving. When no consumer is attached at all, messages are not skipped: they wait for the next consumer.
 
 ## The in-flight window
 
-Exclusive and Shared dispatchers track one pending delivery at a time. Key-Shared needs many in parallel, so it uses a window.
+Exclusive and Shared dispatchers use a `DispatchWindow`: up to `max_unacked_messages` messages in flight, with a contiguous-ack cursor. Key-Shared needs per-key rules on top, so it has its own `InFlightWindow`.
 
 **The invariant**: at most one message per routing key is in flight. Further messages for that key wait in a blocked queue until the in-flight one is acked, nacked or timed out.
 
@@ -72,7 +72,7 @@ The window keeps these structures in sync:
 
 - **Dispatched entries** (by WAL offset): in flight, awaiting ack
 - **Active key set**: enforces one-per-key
-- **Blocked queue**: messages waiting for their key to free up
+- **Blocked queue**: messages waiting for their key to free up, with their delivery state (attempt count, checkpoint)
 - **Acked offsets set**: out-of-order acks, used to compute the cursor
 - **Per-consumer counters**: in-flight count per consumer for backpressure
 
@@ -121,7 +121,7 @@ loop {
 
 3. **Retry re-dispatch.** Messages whose backoff has elapsed are dispatched again, using the hash ring. A retry can land on a different consumer if the ring changed, for example after an eviction.
 
-4. **Evict inactive consumers.** The gRPC handler flips a status flag when a client disconnects. After 6 inactive ticks (3 seconds) the consumer is evicted: its in-flight offsets are marked acked, it leaves the ring, freed keys go to the remaining consumers via `dispatch_unblocked`, and the cursor is persisted if it moved.
+4. **Evict inactive consumers.** The gRPC handler flips a status flag when a client disconnects. After 6 inactive ticks (3 seconds) the consumer leaves the ring and its unacked messages go back to the front of the blocked queue, in offset order and with their attempt counts. `dispatch_unblocked` then sends them to the remaining consumers, ahead of later messages with the same key. The cursor does not move past them. A message that already used up its retries stays in flight for the poison policy.
 
 5. **Lag-driven polling.** If the window has room and the WAL has unread entries, new messages are polled so throughput keeps up with fast producers.
 
@@ -143,8 +143,8 @@ loop {
 
 Set the policy per subscription with `danube topic subscription failure-policy set`, or get a sensible default from the topic's [stream intent](/concepts/stream-intents/).
 
-<Aside type="caution" title="Eviction trades a few messages for liveness">
-Offsets held by an evicted consumer are treated as acked, so those specific messages may be lost (at-most-once for that consumer's in-flight work). Keeping them pending forever would leave a permanent gap and stall the cursor. Danube chooses subscription liveness during consumer failure.
+<Aside type="note" title="A departed consumer loses nothing">
+The same requeue happens when a consumer closes or the broker removes it after 30s without a connection. Its unacked messages are delivered again, in key order, and keep their `delivery_count`. If no consumer is left, they wait in the blocked queue for the next one.
 </Aside>
 
 <Aside type="note">
@@ -153,8 +153,8 @@ Key-Shared advances its own cursor instead of delegating to the engine, because 
 
 ## How it compares
 
-- **Exclusive**: 1 consumer, total order, single-slot tracking, sequential cursor, failover on consumer loss.
-- **Shared**: N consumers, no ordering, single-slot tracking, sequential cursor, round-robin.
+- **Exclusive**: 1 active consumer (a fail-over standby takes over on loss), total order, `DispatchWindow`, contiguous-ack cursor.
+- **Shared**: N consumers, no ordering, `DispatchWindow`, contiguous-ack cursor, round-robin.
 - **Key-Shared**: N consumers, per-key order, multi-message window, contiguous-ack cursor, hash ring with glob filters, per-consumer plus window backpressure, about 1/N keys remapped on change.
 
 ## Next steps

@@ -100,7 +100,9 @@ Run the same command in two terminals to watch how each type distributes message
 danube consume /default/events -s probe --limit 10 -o jsonl
 ```
 
-Without `--limit` (or with `--limit 0`) the consumer streams until you press Ctrl-C.
+Without `--limit` (or with `--limit 0`) the consumer streams until you press Ctrl-C. On `--limit`, Ctrl-C or SIGTERM it closes its consumer on the broker, so a fail-over standby takes over at once.
+
+Each JSON line has `msg_id`, `topic`, `offset`, `publish_time`, `producer_name`, `routing_key`, `delivery_count`, `attributes` and `payload`. `delivery_count` is 1 on the first delivery and grows with each redelivery; text output prints it from the second attempt on.
 
 ## Publish with a schema
 

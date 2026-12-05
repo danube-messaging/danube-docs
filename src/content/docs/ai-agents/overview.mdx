@@ -43,6 +43,7 @@ The Rust client (`danube-client`) ships primitives for agent coordination:
 
 - **`extend_lease`**: keep a long tool call from timing out while it is still running.
 - **`report_progress`**: save a checkpoint (up to 64 KiB in broker dispatcher memory) and extend the lease; if the worker crashes, redelivery attaches `x-danube-checkpoint-b64`.
+- **`delivery_count`**: on every message, 1 on the first delivery. Above 1, the agent knows it is resuming a task, so it reads its checkpoint and skips side effects that already ran.
 - **`cancel_task_tree`**: cancel queued and in-flight subtasks sharing `x-danube-root-msg-id` on a target topic.
 - **`request_reply`**: publish with `x-danube-correlation-id` and `x-danube-reply-to`, then wait on a `Non-Reliable` reply topic for the correlated response.
 
