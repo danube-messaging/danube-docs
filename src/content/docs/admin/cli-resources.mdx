@@ -241,6 +241,25 @@ danube topic schema validation-policy /default/orders --policy warn
 - **`warn`**: invalid messages are accepted and logged.
 - **`enforce`**: invalid messages are rejected. Add `--enable-payload-validation` to validate the payload itself, not only the schema reference.
 
+`danube topic describe` shows the topic's schema with its policy. The MCP `describe_topic` tool shows the same:
+
+```bash
+danube topic describe /default/orders
+```
+
+```text
+📋 Schema Registry:
+  Subject: orders-value
+  Schema ID: 1
+  Version: 1
+  Type: json_schema
+  Compatibility: BACKWARD
+  Validation: enforce
+  Payload validation: on
+```
+
+With `--output json` the policy is in `validation_policy` (`none`, `warn` or `enforce`) and `payload_validation`.
+
 ## Infer a schema from live data
 
 Have JSON flowing but no schema yet? Let Danube draft one from recent messages:

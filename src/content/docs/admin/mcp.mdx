@@ -245,7 +245,7 @@ MCP never forces a move that would leave data behind. With `local` cluster stora
 - `list_subscriptions`, `unsubscribe`, `seek_subscription`.
 - `get_subscription_failure_policy`, `set_subscription_failure_policy`: retries, backoff, poison policy and DLQ.
 - `replay_dlq`: move dead-lettered messages back to the source topic.
-- `explain_consumer_stall`: diagnose why a subscription stopped making progress.
+- `explain_consumer_stall`: diagnose why a subscription stopped making progress. The backlog is read live from the subscription's dispatcher, so it drops to 0 as soon as a consumer catches up.
 - `peek_messages`, `infer_topic_schema`: read payloads without moving cursors (need the `ReadPayload` permission).
 - `branch_topic`: zero-copy branch at head, an offset or a timestamp.
 - `configure_topic_schema`, `set_topic_validation_policy`, `get_topic_schema_config`.
@@ -264,8 +264,8 @@ MCP never forces a move that would leave data behind. With `local` cluster stora
 
 ### Diagnostics (3)
 
-- `health_check`: brokers, Raft and topic balance in one report.
-- `analyze_consumer_lag`: find backlog and unacked buildup.
+- `health_check`: brokers, Raft and topic balance in one report. A standalone or edge node reports `Mode: standalone/edge` instead of a leader and balance.
+- `analyze_consumer_lag`: a subscription's status, consumers, backlog, in-flight messages and diagnosis, plus cluster balance (`N/A` on a single node).
 - `get_recommendations`: next steps, phrased as concrete tool calls.
 
 ### Logs (6)

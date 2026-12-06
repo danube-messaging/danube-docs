@@ -83,7 +83,7 @@ All keys below sit under `/topics/{namespace}/{topic}`.
 All keys below sit under `/topics/{namespace}/{topic}/subscriptions/{subscription}`.
 
 - **`.../{subscription}`**: subscription metadata with `consumer_id`, `consumer_name` and `subscription_type` (`0` Exclusive, `1` Shared, `2` Failover, `3` Key-Shared).
-- **`.../cursor`**: consumer progress offset (`u64`). Writes are debounced and flushed about every 5 seconds.
+- **`.../cursor`**: the last acked offset (`u64`). A new subscription that starts at offset 0 and has acked nothing holds `{"next_offset": 0}`. Writes are debounced: flushed about every 5 seconds, and at once when the last consumer leaves the subscription.
 - **`.../checkpoints`**: consumer checkpoint map (`offset -> base64`), restored on redelivery or broker restart.
 - **`.../failure_policy`**: redelivery limit, ack timeout, backoff and poison policy. Set with `danube topic subscription failure-policy set`.
 - **`.../dispatch_config`**: per-subscription override, currently `max_unacked_messages` (cluster default 10).
