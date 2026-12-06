@@ -86,28 +86,46 @@ The server binary is `danube`, the subcommand is `mcp`, and connection flags wor
 
 ## Serve MCP over HTTP
 
-For remote agents, containers or a shared team gateway, serve streamable HTTP instead of stdio:
+For agents that speak streamable HTTP instead of stdio, serve `/mcp`:
 
 ```bash
-danube mcp --http 0.0.0.0:8080 --endpoint http://127.0.0.1:6650
+danube mcp --http 127.0.0.1:8080 --endpoint http://127.0.0.1:6650
 ```
 
-Clients connect to `http://<host>:8080/mcp`:
+Clients connect to `http://127.0.0.1:8080/mcp`:
 
 ```json
 {
   "mcpServers": {
-    "danube-remote": {
+    "danube-http": {
       "type": "streamable-http",
-      "url": "http://danube-admin.internal:8080/mcp"
+      "url": "http://127.0.0.1:8080/mcp"
     }
   }
 }
 ```
 
+The endpoint is stateless: there is no `Mcp-Session-Id`, and every response is plain JSON (no SSE stream). Any replica can answer any request, so no sticky sessions are needed.
+
+<Aside type="caution">
+`/mcp` only accepts requests whose `Host` header is `localhost`, `127.0.0.1` or `[::1]`, and answers `403 Forbidden` otherwise. This protects a local server from DNS rebinding. Binding to `0.0.0.0` does not open it to other hosts: a client calling `http://danube-admin.internal:8080/mcp` is refused. To reach a remote server, forward a local port to it:
+
+- SSH: `ssh -L 8080:127.0.0.1:8080 admin-host`
+- Kubernetes: `kubectl port-forward svc/danube-ui-console 8080:8080 -n danube`
+
+Then connect to `http://127.0.0.1:8080/mcp`.
+</Aside>
+
 <Aside type="caution">
 `danube mcp --http` has no HTTP authentication of its own. To require a bearer token on `/mcp`, run [`danube console`](/admin/admin-ui/) with `--http-token` instead: it serves the same `/mcp` endpoint and checks `Authorization: Bearer <token>` on every request.
 </Aside>
+
+## Protocol versions
+
+- **`2026-07-28`**: stateless. The client calls `server/discover` and sends the protocol version in each request's `_meta`; there is no `initialize` handshake.
+- **`2025-11-25` and `2025-06-18`**: the `initialize` and `notifications/initialized` handshake, over stdio and HTTP alike.
+
+Older clients keep working without any flag: the server replies with the version the client asked for.
 
 ## Command flags
 
@@ -188,6 +206,15 @@ Destructive tools refuse to run unless the call includes `confirm_destructive: t
 - **Cluster**: `unload_broker`, `delete_namespace`, `promote_cluster_node`, `remove_cluster_node`, and `apply_desired_state` when `prune` is true and `dry_run` is false.
 - **Topics and subscriptions**: `delete_topic`, `unsubscribe`, `unload_topic`, `seek_subscription`, `replay_dlq`.
 - **Schemas and security**: `delete_schema_version`, `delete_role`, `delete_binding`.
+
+Every tool also carries MCP tool annotations, so clients can decide what to auto-approve:
+
+- **`readOnlyHint`**: true for the 39 tools that only read, such as `list_topics`, `health_check`, `peek_messages` and the log and metrics tools. Many clients run these without asking.
+- **`destructiveHint`**: true for every tool listed above, plus `trigger_rebalance`, which moves topics between brokers. Clients show a confirmation for these.
+- **`idempotentHint`**: true when repeating the same call has no further effect, for example `seek_subscription` or `set_subscription_failure_policy`.
+- **`openWorldHint`**: false for every tool. Each one talks to a known system (the cluster, Prometheus, Docker or Kubernetes), not the open web.
+
+A unit test keeps the two in step: a tool that asks for `confirm_destructive` must be annotated destructive.
 
 `cluster_export_config` never returns secrets: the JWT secret, object-store credentials and Valkey passwords are always `<redacted>`.
 

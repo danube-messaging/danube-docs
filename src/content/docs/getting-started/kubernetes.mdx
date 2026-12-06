@@ -257,6 +257,12 @@ To add the web dashboard and streamable HTTP MCP endpoint (`/mcp`), install `dan
 helm install danube-ui oci://ghcr.io/danube-messaging/charts/danube-ui -n danube
 ```
 
+`/mcp` only accepts loopback `Host` headers, so connect an agent through a port-forward and use `http://127.0.0.1:8080/mcp`:
+
+```bash
+kubectl port-forward svc/danube-ui-console 8080:8080 -n danube
+```
+
 See the [danube_helm](https://github.com/danube-messaging/danube_helm) repository for chart values, `desiredState` hooks and Kind walkthroughs.
 
 ## Production checklist

@@ -158,7 +158,7 @@ All routes live under `/ui/v1`. Topic paths in URLs must be URL-encoded (`/defau
   </Card>
 </CardGrid>
 
-The same server also exposes MCP at `/mcp`, so remote AI agents can connect to `http://<host>:8080/mcp`.
+The same server also exposes MCP at `/mcp`. It accepts only loopback `Host` headers (`localhost`, `127.0.0.1`, `[::1]`), so a remote agent reaches it through an SSH tunnel or `kubectl port-forward`. See [Serve MCP over HTTP](/admin/mcp/#serve-mcp-over-http).
 
 ## Next steps
 
