@@ -311,7 +311,7 @@ Rust registration builder:
 
 ```java title="Version strategies"
 .withSchemaPinnedVersion("user-events", 2) // pinned
-// Minimum version is not supported yet in Java: use withSchemaLatest
+.withSchemaMinVersion("user-events", 2)    // 2 or newer
 ```
 
 </TabItem>
@@ -350,7 +350,8 @@ if let Some(id) = message.schema_id {
 schema, err := client.Schema().GetLatestSchema(ctx, "user-events")
 fmt.Printf("Schema ID: %d, version %d\n", schema.SchemaID, schema.Version)
 
-versions, _ := client.Schema().ListSchemaVersions(ctx, "user-events")
+versions, _ := client.Schema().ListVersions(ctx, "user-events")
+subjects, _ := client.Schema().ListSubjects(ctx)
 ```
 
 </TabItem>
@@ -361,6 +362,7 @@ SchemaInfo schema = schemaClient.getLatestSchema("user-events");
 System.out.println("Schema ID: " + schema.schemaId() + ", version " + schema.version());
 
 List<SchemaVersionInfo> versions = schemaClient.listVersions("user-events");
+List<SubjectSummary> subjects = schemaClient.listSubjects();
 ```
 
 </TabItem>
@@ -371,6 +373,7 @@ schema = await schema_client.get_latest_schema("user-events")
 print(f"Schema ID: {schema.schema_id}, version {schema.version}")
 
 versions = await schema_client.list_versions("user-events")
+subjects = await schema_client.list_subjects()
 ```
 
 </TabItem>
@@ -379,6 +382,7 @@ versions = await schema_client.list_versions("user-events")
 From the CLI:
 
 ```bash
+danube schema list
 danube schema get --subject user-events
 danube schema versions user-events
 ```
@@ -466,6 +470,24 @@ if result.is_compatible {
     println!("safe to register");
 } else {
     eprintln!("incompatible: {:?}", result.errors);
+}
+```
+
+</TabItem>
+<TabItem label="Go">
+
+```go title="Check compatibility"
+result, err := client.Schema().CheckCompatibility(
+    ctx,
+    "user-events",
+    []byte(newSchema),
+    danube.SchemaTypeJSONSchema,
+    nil, // nil = subject's mode
+)
+if result.GetIsCompatible() {
+    fmt.Println("safe to register")
+} else {
+    fmt.Printf("incompatible: %v\n", result.GetErrors())
 }
 ```
 

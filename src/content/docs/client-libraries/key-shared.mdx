@@ -66,7 +66,7 @@ producer.send_with_key(b"Payment for #1002".to_vec(), None, "payment").await?;
 producer, _ := client.NewProducer().
     WithName("orders_producer").
     WithTopic("/default/orders").
-    WithDispatchStrategy(danube.NewReliableDispatchStrategy()).
+    WithReliableDispatch().
     Build()
 producer.Create(ctx)
 
@@ -82,7 +82,7 @@ producer.SendWithKey(ctx, []byte("Payment for #1002"), nil, "payment")
 Producer producer = client.newProducer()
         .withTopic("/default/orders")
         .withName("orders_producer")
-        .withDispatchStrategy(DispatchStrategy.RELIABLE)
+        .withReliableDispatch()
         .build();
 producer.create();
 
@@ -95,13 +95,11 @@ producer.sendWithKey("Payment for #1002".getBytes(), Map.of(), "payment");
 <TabItem label="Python">
 
 ```python title="Send with routing keys"
-from danube import DispatchStrategy
-
 producer = (
     client.new_producer()
     .with_topic("/default/orders")
     .with_name("orders_producer")
-    .with_dispatch_strategy(DispatchStrategy.RELIABLE)
+    .with_reliable_dispatch()
     .build()
 )
 await producer.create()

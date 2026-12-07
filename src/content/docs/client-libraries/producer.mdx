@@ -217,7 +217,7 @@ producer.create().await?;
 producer, err := client.NewProducer().
     WithName("orders-producer").
     WithTopic("/default/orders").
-    WithDispatchStrategy(danube.NewReliableDispatchStrategy()).
+    WithReliableDispatch().
     Build()
 
 producer.Create(ctx)
@@ -230,7 +230,7 @@ producer.Create(ctx)
 Producer producer = client.newProducer()
         .withTopic("/default/orders")
         .withName("orders-producer")
-        .withDispatchStrategy(DispatchStrategy.RELIABLE)
+        .withReliableDispatch()
         .build();
 
 producer.create();
@@ -240,13 +240,11 @@ producer.create();
 <TabItem label="Python">
 
 ```python title="Producer for a reliable intent topic"
-from danube import DispatchStrategy
-
 producer = (
     client.new_producer()
     .with_topic("/default/orders")
     .with_name("orders-producer")
-    .with_dispatch_strategy(DispatchStrategy.RELIABLE)
+    .with_reliable_dispatch()
     .build()
 )
 await producer.create()
@@ -362,9 +360,12 @@ let mut producer = client
 
 Registration, version pinning and validation policies are in the [Schema Registry guide](/client-libraries/schema-registry/).
 
-### Tune retries (Rust)
+### Tune retries
 
 `create()` and `send()` retry transient failures with exponential backoff. When `send()` runs out of retries, the client looks up the topic owner again and recreates the producer, which handles topics moving between brokers.
+
+<Tabs syncKey="client-lang">
+<TabItem label="Rust">
 
 ```rust title="Producer retries and backoff"
 use danube_client::ProducerOptions;
@@ -384,9 +385,65 @@ let mut producer = client
     .build()?;
 ```
 
-### Send a request and wait for the reply (Rust)
+</TabItem>
+<TabItem label="Go">
 
-`DanubeClient::request_reply` handles RPC over topics: it stamps the request with `x-danube-correlation-id` and `x-danube-reply-to`, listens on the reply topic and returns the matching reply or a timeout error.
+```go title="Producer retries and backoff"
+options := danube.ProducerOptions{
+    MaxRetries:    5,
+    BaseBackoffMs: 200,
+    MaxBackoffMs:  10_000,
+}
+
+producer, err := client.NewProducer().
+    WithTopic("/default/orders").
+    WithName("resilient-producer").
+    WithReliableDispatch().
+    WithOptions(options).
+    Build()
+```
+
+</TabItem>
+<TabItem label="Java">
+
+```java title="Producer retries and backoff"
+Producer producer = client.newProducer()
+        .withTopic("/default/orders")
+        .withName("resilient-producer")
+        .withReliableDispatch()
+        .withMaxRetries(5)
+        .withBaseBackoffMs(200)
+        .withMaxBackoffMs(10_000)
+        .build();
+```
+
+</TabItem>
+<TabItem label="Python">
+
+```python title="Producer retries and backoff"
+from danube import ProducerOptions
+
+options = ProducerOptions(max_retries=5, base_backoff_ms=200, max_backoff_ms=10_000)
+
+producer = (
+    client.new_producer()
+    .with_topic("/default/orders")
+    .with_name("resilient-producer")
+    .with_reliable_dispatch()
+    .with_options(options)
+    .build()
+)
+```
+
+</TabItem>
+</Tabs>
+
+### Send a request and wait for the reply
+
+`request_reply` handles RPC over topics: it stamps the request with `x-danube-correlation-id` and `x-danube-reply-to`, listens on the reply topic and returns the matching reply or a timeout error.
+
+<Tabs syncKey="client-lang">
+<TabItem label="Rust">
 
 ```rust title="Correlated request-reply"
 use std::collections::HashMap;
@@ -406,6 +463,61 @@ let reply = client
 
 println!("reply: {}", String::from_utf8_lossy(&reply.payload));
 ```
+
+</TabItem>
+<TabItem label="Go">
+
+```go title="Correlated request-reply"
+attrs := map[string]string{"tool": "sql_query"}
+
+reply, err := client.RequestReply(
+    ctx,
+    "/agents/tool-requests",
+    "/agents/tool-replies",
+    []byte(`{"query":"SELECT count(*) FROM orders"}`),
+    attrs,
+    10*time.Second,
+)
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Printf("reply: %s\n", string(reply.GetPayload()))
+```
+
+</TabItem>
+<TabItem label="Java">
+
+```java title="Correlated request-reply"
+Map<String, String> attrs = Map.of("tool", "sql_query");
+
+StreamMessage reply = client.requestReply(
+        "/agents/tool-requests",
+        "/agents/tool-replies",
+        "{\"query\":\"SELECT count(*) FROM orders\"}".getBytes(),
+        attrs,
+        Duration.ofSeconds(10));
+
+System.out.println("reply: " + new String(reply.payload()));
+```
+
+</TabItem>
+<TabItem label="Python">
+
+```python title="Correlated request-reply"
+attrs = {"tool": "sql_query"}
+
+reply = await client.request_reply(
+    "/agents/tool-requests",
+    "/agents/tool-replies",
+    b'{"query":"SELECT count(*) FROM orders"}',
+    attrs,
+    timeout=10.0,
+)
+print(f"reply: {reply.payload.decode()}")
+```
+
+</TabItem>
+</Tabs>
 
 The reply topic is a non-reliable topic, created on demand. See [Danube for AI Agents](/ai-agents/overview/) for the responder side.
 

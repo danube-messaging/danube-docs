@@ -182,18 +182,18 @@ go get github.com/danube-messaging/danube-go
 Java 21+, virtual threads and a reactive `Flow.Publisher` API.
 
 ```groovy title="Gradle"
-implementation 'com.danube-messaging:danube-client:0.4.0'
+implementation 'com.danube-messaging:danube-client:0.6.0'
 ```
 
 ```xml title="Maven"
 <dependency>
     <groupId>com.danube-messaging</groupId>
     <artifactId>danube-client</artifactId>
-    <version>0.4.0</version>
+    <version>0.6.0</version>
 </dependency>
 ```
 
-[Examples](https://github.com/danube-messaging/danube-java/tree/main/examples)
+[Maven Central](https://central.sonatype.com/artifact/com.danube-messaging/danube-client) · [Examples](https://github.com/danube-messaging/danube-java/tree/main/examples)
 
 </TabItem>
 <TabItem label="Python">
@@ -204,7 +204,7 @@ Async client built on `asyncio` and `grpc.aio`.
 pip install danube-client
 ```
 
-[Examples](https://github.com/danube-messaging/danube-py/tree/main/examples)
+[PyPI](https://pypi.org/project/danube-client/) · [Examples](https://github.com/danube-messaging/danube-py/tree/main/examples)
 
 </TabItem>
 </Tabs>
@@ -216,7 +216,7 @@ pip install danube-client
     Partitioned topics, reliable dispatch, routing keys and attributes.
   </Card>
   <Card title="All subscription types" icon="random">
-    Exclusive, Shared, Failover and Key-Shared, with `ack` and `nack`.
+    Exclusive, Shared, Failover and Key-Shared, with `ack`, `nack`, `InitialPosition` (`Earliest`/`Latest`), `delivery_count` and graceful `close()`.
   </Card>
   <Card title="Schema Registry" icon="document">
     JSON Schema, Avro and Protobuf, with version pinning.
@@ -226,8 +226,8 @@ pip install danube-client
   </Card>
 </CardGrid>
 
-<Aside type="note" title="Rust-only agent primitives">
-The Rust client (`danube-client`) adds four primitives for long-running and AI agent workloads: `request_reply`, `extend_lease`, `report_progress` and `cancel_task_tree`. See [Danube for AI Agents](/ai-agents/overview/) for patterns.
+<Aside type="note" title="Agent & RPC primitives across all four clients">
+Rust, Go, Java and Python all implement the workflow primitives for long-running tasks and AI agents: `request_reply`, `extend_lease`, `report_progress` and `cancel_task_tree`, plus standard `x-danube-*` message attributes. See [Danube for AI Agents](/ai-agents/overview/) for patterns.
 </Aside>
 
 ## Next steps

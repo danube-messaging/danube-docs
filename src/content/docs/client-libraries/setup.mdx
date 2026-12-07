@@ -41,6 +41,7 @@ func main() {
     if err != nil {
         log.Fatalf("failed to create client: %v", err)
     }
+    defer client.Close()
     _ = client
 }
 ```
@@ -68,11 +69,12 @@ import asyncio
 from danube import DanubeClientBuilder
 
 async def main():
-    client = await (
+    async with await (
         DanubeClientBuilder()
         .service_url("http://127.0.0.1:6650")
         .build()
-    )
+    ) as client:
+        pass
 
 asyncio.run(main())
 ```
@@ -89,6 +91,7 @@ Port `6650` serves messaging, the Schema Registry and admin calls on the same en
 - **with_mtls(ca_cert, client_cert, client_key)**: TLS plus a client certificate. Returns `Result`.
 - **with_token(token)**: send a static JWT on every request. Turns on TLS (system roots if you did not call `with_tls`).
 - **with_token_supplier(fn)**: call a closure on every request to get the current JWT. Turns on TLS the same way.
+- **with_internal_broker(name)**: attach `x-danube-internal-broker` on gRPC requests (also available across Go, Java and Python).
 - **build()**: async, returns the `DanubeClient`.
 
 `with_api_key()` still compiles but is deprecated: use `with_token()`.
@@ -364,12 +367,16 @@ let client = DanubeClient::builder()
 <TabItem label="Go">
 
 ```go title="Token rotation"
-client, _ := danube.NewClient().
+builder, err := danube.NewClient().
     ServiceURL("127.0.0.1:6650").
-    WithTLS("./certs/ca-cert.pem").
+    WithTLS("./certs/ca-cert.pem")
+if err != nil {
+    log.Fatalf("failed to configure TLS: %v", err)
+}
+client, err := builder.
     WithTokenSupplier(func() string {
         data, _ := os.ReadFile("/var/run/secrets/danube/token")
-        return string(data)
+        return strings.TrimSpace(string(data))
     }).
     Build()
 ```
@@ -381,9 +388,13 @@ client, _ := danube.NewClient().
 DanubeClient client = DanubeClient.builder()
         .serviceUrl("https://127.0.0.1:6650")
         .withTls(Path.of("./certs/ca-cert.pem"))
-        .withTokenSupplier(() ->
-            Files.readString(Path.of("/var/run/secrets/danube/token")).strip()
-        )
+        .withTokenSupplier(() -> {
+            try {
+                return Files.readString(Path.of("/var/run/secrets/danube/token")).strip();
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        })
         .build();
 ```
 

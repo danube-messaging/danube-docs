@@ -156,7 +156,7 @@ Consumer methods:
 - **receive()**: returns a `tokio::sync::mpsc::Receiver` that yields messages.
 - **ack(&msg)**: confirm processing.
 - **nack(&msg, delay_ms, reason)**: reject and ask for redelivery.
-- **extend_lease**, **report_progress**, **cancel_task_tree**: agent primitives, see [below](#keep-long-tasks-alive-rust).
+- **extend_lease**, **report_progress**, **cancel_task_tree**: agent primitives, see [below](#keep-long-tasks-alive).
 - **close()**: stop background tasks and health checks, and remove the consumer from the broker.
 
 ## Pick a subscription type
@@ -197,6 +197,9 @@ while let Some(message) = stream.recv().await {
     for (key, value) in &message.attributes {
         println!("  {key}: {value}");
     }
+    if let Some(corr_id) = message.correlation_id() {
+        println!("corr_id:  {corr_id}");
+    }
     consumer.ack(&message).await?;
 }
 ```
@@ -208,9 +211,17 @@ Other fields: `publish_time`, `schema_id`, `schema_version`. Helpers such as `co
 
 ```go title="Message fields"
 for msg := range stream {
-    fmt.Printf("payload: %s\n", string(msg.GetPayload()))
+    fmt.Printf("payload:  %s\n", string(msg.GetPayload()))
+    fmt.Printf("topic:    %s\n", msg.GetMsgId().GetTopicName())
+    fmt.Printf("offset:   %d\n", msg.GetMsgId().GetTopicOffset())
+    fmt.Printf("key:      %s\n", msg.GetRoutingKey())
+    fmt.Printf("attempt:  %d\n", msg.GetDeliveryCount()) // 1 = first delivery
+
     for key, value := range msg.GetAttributes() {
         fmt.Printf("  %s: %s\n", key, value)
+    }
+    if corrID := msg.GetAttributes()[danube.AttrCorrelationID]; corrID != "" {
+        fmt.Printf("corr_id:  %s\n", corrID)
     }
     consumer.Ack(ctx, msg)
 }
@@ -221,8 +232,14 @@ for msg := range stream {
 
 ```java title="Message fields"
 // Inside onNext(StreamMessage msg):
-System.out.println("payload: " + new String(msg.payload()));
+System.out.println("payload:  " + new String(msg.payload()));
+System.out.println("topic:    " + msg.messageId().topicName());
+System.out.println("offset:   " + msg.messageId().topicOffset());
+System.out.println("key:      " + msg.routingKey());
+System.out.println("attempt:  " + msg.deliveryCount()); // 1 = first delivery
+
 msg.attributes().forEach((k, v) -> System.out.printf("  %s: %s%n", k, v));
+msg.correlationId().ifPresent(id -> System.out.println("corr_id:  " + id));
 consumer.ack(msg);
 ```
 
@@ -230,14 +247,85 @@ consumer.ack(msg);
 <TabItem label="Python">
 
 ```python title="Message fields"
+from danube import get_correlation_id
+
 while True:
     message = await queue.get()
-    print(f"payload: {message.payload.decode()}")
+    print(f"payload:  {message.payload.decode()}")
+    print(f"topic:    {message.msg_id.topic_name}")
+    print(f"offset:   {message.msg_id.topic_offset}")
+    print(f"attempt:  {message.delivery_count}")  # 1 = first delivery
+    if corr_id := get_correlation_id(message):
+        print(f"corr_id:  {corr_id}")
     await consumer.ack(message)
 ```
 
 </TabItem>
 </Tabs>
+
+### Start at the oldest message
+
+Set `InitialPosition` to `Earliest` when creating a new subscription on a reliable topic to read retained history from the start instead of only new messages:
+
+<Tabs syncKey="client-lang">
+<TabItem label="Rust">
+
+```rust title="Start from earliest retained message"
+use danube_client::InitialPosition;
+
+let mut consumer = client
+    .new_consumer()
+    .with_topic("/default/orders")
+    .with_consumer_name("replay-worker")
+    .with_subscription("orders-replay")
+    .with_initial_position(InitialPosition::Earliest)
+    .build()?;
+```
+
+</TabItem>
+<TabItem label="Go">
+
+```go title="Start from earliest retained message"
+consumer, err := client.NewConsumer().
+    WithTopic("/default/orders").
+    WithConsumerName("replay-worker").
+    WithSubscription("orders-replay").
+    WithInitialPosition(danube.InitialPositionEarliest).
+    Build()
+```
+
+</TabItem>
+<TabItem label="Java">
+
+```java title="Start from earliest retained message"
+Consumer consumer = client.newConsumer()
+        .withTopic("/default/orders")
+        .withConsumerName("replay-worker")
+        .withSubscription("orders-replay")
+        .withInitialPosition(InitialPosition.EARLIEST)
+        .build();
+```
+
+</TabItem>
+<TabItem label="Python">
+
+```python title="Start from earliest retained message"
+from danube import InitialPosition
+
+consumer = (
+    client.new_consumer()
+    .with_topic("/default/orders")
+    .with_consumer_name("replay-worker")
+    .with_subscription("orders-replay")
+    .with_initial_position(InitialPosition.EARLIEST)
+    .build()
+)
+```
+
+</TabItem>
+</Tabs>
+
+Used only when the subscription is created; non-reliable topics reject `Earliest` because they keep no retained history.
 
 ### Reject a message (nack)
 
@@ -265,7 +353,9 @@ while let Some(message) = stream.recv().await {
 ```go title="Nack on failure"
 for msg := range stream {
     if err := process(msg); err != nil {
-        consumer.Nack(ctx, msg, 1000, fmt.Sprintf("processing failed: %v", err))
+        delay := uint64(1000)
+        reason := fmt.Sprintf("processing failed: %v", err)
+        consumer.Nack(ctx, msg, &delay, &reason)
     } else {
         consumer.Ack(ctx, msg)
     }
@@ -281,7 +371,7 @@ try {
     process(msg);
     consumer.ack(msg);
 } catch (Exception e) {
-    consumer.nack(msg, 1000, "processing failed: " + e.getMessage());
+    consumer.nack(msg, 1000L, "processing failed: " + e.getMessage());
 }
 ```
 
@@ -357,9 +447,12 @@ danube topic dlq replay /default/orders --subscription workers
 
 See [Stream Intents](/concepts/stream-intents/) for the full profiles.
 
-### Tune reconnects (Rust)
+### Tune reconnects
 
-If the receive stream hits a transient error, the consumer retries with exponential backoff and resubscribes after `max_retries`. Adjust it with `ConsumerOptions`:
+If the receive stream hits a transient error, the consumer retries with exponential backoff and resubscribes after `max_retries`. Adjust it with consumer retry options:
+
+<Tabs syncKey="client-lang">
+<TabItem label="Rust">
 
 ```rust title="Consumer retries and backoff"
 use danube_client::ConsumerOptions;
@@ -374,9 +467,68 @@ let mut consumer = client
     .build()?;
 ```
 
-### Keep long tasks alive (Rust)
+</TabItem>
+<TabItem label="Go">
+
+```go title="Consumer retries and backoff"
+options := danube.ConsumerOptions{
+    MaxRetries:    5,
+    BaseBackoffMs: 200,
+    MaxBackoffMs:  10_000,
+}
+
+consumer, err := client.NewConsumer().
+    WithTopic("/default/orders").
+    WithConsumerName("worker-1").
+    WithSubscription("workers").
+    WithSubscriptionType(danube.Shared).
+    WithOptions(options).
+    Build()
+```
+
+</TabItem>
+<TabItem label="Java">
+
+```java title="Consumer retries and backoff"
+Consumer consumer = client.newConsumer()
+        .withTopic("/default/orders")
+        .withConsumerName("worker-1")
+        .withSubscription("workers")
+        .withSubscriptionType(SubType.SHARED)
+        .withMaxRetries(5)
+        .withBaseBackoffMs(200)
+        .withMaxBackoffMs(10_000)
+        .build();
+```
+
+</TabItem>
+<TabItem label="Python">
+
+```python title="Consumer retries and backoff"
+from danube import ConsumerOptions
+
+options = ConsumerOptions(max_retries=5, base_backoff_ms=200, max_backoff_ms=10_000)
+
+consumer = (
+    client.new_consumer()
+    .with_topic("/default/orders")
+    .with_consumer_name("worker-1")
+    .with_subscription("workers")
+    .with_subscription_type(SubType.SHARED)
+    .with_options(options)
+    .build()
+)
+```
+
+</TabItem>
+</Tabs>
+
+### Keep long tasks alive
 
 Long-running workers and AI agents can hold a message past its ack timeout, save progress, and cancel related subtasks.
+
+<Tabs syncKey="client-lang">
+<TabItem label="Rust">
 
 ```rust title="Lease, checkpoint, cancel"
 // Push the ack deadline 30 s further out
@@ -399,13 +551,94 @@ if let Some(root_id) = message.root_msg_id() {
 }
 ```
 
+</TabItem>
+<TabItem label="Go">
+
+```go title="Lease, checkpoint, cancel"
+lease, err := consumer.ExtendLease(ctx, msg, 30_000)
+fmt.Printf("extended=%v deadline=%dms\n", lease.GetSuccess(), lease.GetNewDeadlineMs())
+
+checkpoint := []byte(`{"step":3,"cursor":"page-42"}`)
+progress, err := consumer.ReportProgress(ctx, msg, checkpoint, 30_000)
+_ = progress.GetAccepted()
+
+if rootID := msg.GetAttributes()[danube.AttrRootMsgID]; rootID != "" {
+    cancel, _ := consumer.CancelTaskTree(ctx, "/agents/subtasks", rootID, "parent cancelled")
+    fmt.Printf("cancelled=%v evicted=%d\n", cancel.GetCancelled(), cancel.GetEvictedInFlight())
+}
+```
+
+</TabItem>
+<TabItem label="Java">
+
+```java title="Lease, checkpoint, cancel"
+ExtendVisibilityResult lease = consumer.extendLease(msg, 30_000L);
+System.out.printf("extended=%s deadline=%dms%n", lease.success(), lease.newDeadlineMs());
+
+byte[] checkpoint = "{\"step\":3,\"cursor\":\"page-42\"}".getBytes();
+ReportProgressResult progress = consumer.reportProgress(msg, checkpoint, 30_000L);
+
+msg.rootMsgId().ifPresent(rootId -> {
+    CancelTaskTreeResult cancel = consumer.cancelTaskTree("/agents/subtasks", rootId, "parent cancelled");
+    System.out.printf("cancelled=%s evicted=%d%n", cancel.cancelled(), cancel.evictedInFlight());
+});
+```
+
+</TabItem>
+<TabItem label="Python">
+
+```python title="Lease, checkpoint, cancel"
+from danube import get_root_msg_id
+
+lease = await consumer.extend_lease(message, 30_000)
+print(f"extended={lease.success} deadline={lease.new_deadline_ms}ms")
+
+checkpoint = b'{"step":3,"cursor":"page-42"}'
+progress = await consumer.report_progress(message, checkpoint, extension_ms=30_000)
+assert progress.accepted
+
+if root_id := get_root_msg_id(message):
+    cancel = await consumer.cancel_task_tree("/agents/subtasks", root_id, reason="parent cancelled")
+    print(f"cancelled={cancel.cancelled} evicted={cancel.evicted_in_flight}")
+```
+
+</TabItem>
+</Tabs>
+
 `cancel_task_tree` takes the topic the subtasks live on. The consumer must be subscribed to it. Patterns and attribute conventions: [Danube for AI Agents](/ai-agents/overview/).
 
 ### Shut down cleanly
 
+<Tabs syncKey="client-lang">
+<TabItem label="Rust">
+
 ```rust
 consumer.close().await;
 ```
+
+</TabItem>
+<TabItem label="Go">
+
+```go
+consumer.Close()
+```
+
+</TabItem>
+<TabItem label="Java">
+
+```java
+consumer.close();
+```
+
+</TabItem>
+<TabItem label="Python">
+
+```python
+await consumer.close()
+```
+
+</TabItem>
+</Tabs>
 
 `close()` stops the background receive tasks and health checks for every partition and tells the broker the consumer is gone. A fail-over standby takes over at once, and an exclusive subscription accepts a new consumer.
 
