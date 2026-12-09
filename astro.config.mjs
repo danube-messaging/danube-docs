@@ -114,14 +114,6 @@ export default defineConfig({
                     ],
                 },
                 {
-                    label: 'Integrations',
-                    collapsed: true,
-                    items: [
-                        { label: 'Danube Connect', slug: 'integrations/danube-connect' },
-                        { label: 'Connector Development', slug: 'integrations/connector-development' },
-                    ],
-                },
-                {
                     label: 'Reference',
                     collapsed: true,
                     items: [
