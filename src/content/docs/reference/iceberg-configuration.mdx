@@ -5,7 +5,7 @@ description: Every key of the DANUBE_LAKEHOUSE_CONFIG YAML file, covering the br
 
 import { CardGrid, LinkCard, Tabs, TabItem, Aside } from '@astrojs/starlight/components';
 
-The lakehouse runtime reads one YAML file, named by the `DANUBE_LAKEHOUSE_CONFIG` environment variable. This page lists every key, its default and a working example.
+Most clusters configure export with `danube cluster lakehouse` and `danube topic lakehouse` (see [Danube Iceberg](/lakehouse/overview/)), with no file. This page covers standalone pipelines: one YAML file, named by the `DANUBE_LAKEHOUSE_CONFIG` environment variable. On a node where it is set, it takes precedence over the cluster settings. This page lists every key, its default and a working example.
 
 ```bash
 DANUBE_LAKEHOUSE_CONFIG=./lakehouse.yaml \
@@ -158,6 +158,7 @@ Only listed topics are exported. Each entry maps one Danube topic to one Iceberg
 - **`namespace`** (required): Danube namespace.
 - **`topic`** (required): topic name. Together they form `/<namespace>/<topic>`.
 - **`table_name`** (required): Iceberg table name. The table is created if it does not exist.
+- **`partition`**: partitioning of a new table by `publish_ts`: `day` (default), `hour` or `none`. Overrides the top-level `partition`. Has no effect on an existing table.
 - **`compaction`**: per-topic override of the global `compaction` block.
 
 ## compaction

@@ -46,6 +46,7 @@ Brokers watch `/cluster/config/*` and hot-reconcile every change.
 - **`/cluster/config/write_buffer`**: Valkey warm write buffer (`ClusterWriteBufferSpec`). Set with `danube cluster write-buffer` or `danube apply`.
 - **`/cluster/config/wal`**: WAL flush, rotation and local retention (`ClusterWalRetentionSpec`). Set with `danube cluster wal`.
 - **`/cluster/config/load_manager`**: assignment strategy and rebalancing (`LoadManagerConfig`). Set with `danube cluster load-manager` or `danube apply`.
+- **`/cluster/config/lakehouse`**: Iceberg catalog, export defaults and exported topics. Set with `danube cluster lakehouse`, `danube topic lakehouse` or `danube apply`. Brokers re-read it every 5s. Exported offsets are not stored here: they live in the Iceberg snapshots and checkpoint files.
 - **`/cluster/config/bootstrap`**: initial bootstrap configuration, written when the cluster is created.
 - **`/cluster/config/target_voter_count`**: target number of Raft voters for voter scaling.
 
