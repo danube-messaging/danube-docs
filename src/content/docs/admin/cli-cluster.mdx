@@ -265,6 +265,22 @@ danube cluster load-manager --replace-blacklist                                 
 
 Run it with no flags to print the current `load_manager` settings. The scoring is explained in [Load Manager](/architecture/load-manager/).
 
+## Export topics to Iceberg
+
+```bash
+danube cluster lakehouse catalog --type rest \
+  --property uri=http://polaris:8181/api/catalog --property warehouse=danube
+danube topic lakehouse enable /default/orders
+danube cluster lakehouse status
+```
+
+- Needs shared-fs or object-store cluster storage, and brokers built with the `lakehouse` feature (release binaries and the Docker image are).
+- `danube cluster lakehouse set --partition hour` changes defaults for new tables. `show` prints the settings with secret catalog properties redacted.
+- `danube topic lakehouse disable /default/orders` stops the export. The table stays.
+- The settings are not part of `export-config` recovery files. Keep them in a `danube apply` manifest (`lakehouse:` section).
+
+Details in [Danube Iceberg](/lakehouse/overview/).
+
 ## Back up the cluster config
 
 `export-config` writes the live Raft config as YAML or JSON. Secrets (JWT secret, object-store credentials, Valkey URL passwords) are replaced with `<redacted>` by default, so the output is safe to share.

@@ -1,6 +1,6 @@
 ---
 title: Danube Iceberg
-description: Turn Danube topics into Apache Iceberg tables with the lakehouse runtime built into the danube binary, no ETL pipeline required.
+description: Turn Danube topics into Apache Iceberg tables. The broker that owns a topic exports it, configured with the danube CLI, no ETL pipeline required.
 ---
 
 import { Card, CardGrid, LinkCard, Steps, Tabs, TabItem, Aside } from '@astrojs/starlight/components';
@@ -8,8 +8,10 @@ import { Card, CardGrid, LinkCard, Steps, Tabs, TabItem, Aside } from '@astrojs/
 Danube can write your topics straight into Apache Iceberg tables. The lakehouse runtime ships inside the `danube` binary, so you query streaming data from Spark, Trino, DuckDB, Snowflake or Athena without building a pipeline.
 
 ```bash
-DANUBE_LAKEHOUSE_CONFIG=./lakehouse.yaml \
-  danube up cluster --data-dir /var/lib/danube --single-node
+danube cluster lakehouse catalog --type rest \
+  --property uri=http://polaris:8181/api/catalog --property warehouse=danube
+danube topic lakehouse enable /default/orders
+danube cluster lakehouse status
 ```
 
 ## Why use it
@@ -32,98 +34,99 @@ DANUBE_LAKEHOUSE_CONFIG=./lakehouse.yaml \
 ## Export a topic to Iceberg
 
 <Steps>
-1. **Give the cluster an object store and tier the topic.** The lakehouse runtime reads sealed segments from the cluster's durable store.
+1. **Give the cluster shared storage.** Export reads sealed segments from the cluster's durable store. With local-only storage nothing is exported.
 
    ```bash
    danube cluster storage object-store --backend s3 --root s3://my-bucket/danube \
      --option region=us-east-1
-   danube topic storage-mode /default/sensor-data --mode cloud_tiered
    ```
 
-2. **Write a lakehouse config.** Point `storage.root` at the same location as the cluster object store.
-
-   ```yaml title="lakehouse.yaml"
-   broker:
-     address: "localhost:6650"
-   storage:
-     backend: "s3"
-     root: "s3://my-bucket/danube"
-     options:
-       region: "us-east-1"
-   catalog:
-     type: "rest"
-     properties:
-       uri: "http://polaris:8181/api/catalog"
-       warehouse: "danube"
-   topics:
-     - namespace: "default"
-       topic: "sensor-data"
-       table_name: "sensor_data"
-   ```
-
-3. **Start a node with `DANUBE_LAKEHOUSE_CONFIG`.**
+2. **Choose a catalog.** The settings are stored in Raft and apply to every broker.
 
    ```bash
-   DANUBE_LAKEHOUSE_CONFIG=./lakehouse.yaml \
-     danube up cluster --data-dir /var/lib/danube --single-node
+   danube cluster lakehouse catalog --type rest \
+     --property uri=http://polaris:8181/api/catalog --property warehouse=danube
    ```
 
-4. **Query the table** from any Iceberg engine connected to the same catalog.
+   For an S3 cluster store, the catalog's `s3.*` file settings default to the store's endpoint, region and keys.
+
+3. **Enable the topic.** A partitioned topic exports every partition into one table.
+
+   ```bash
+   danube topic lakehouse enable /default/sensor-data --table sensor_data
+   ```
+
+4. **Watch the progress.**
+
+   ```bash
+   danube topic lakehouse status /default/sensor-data
+   # /default/sensor-data-part-0  table=sensor_data  broker=…  exported=4999  durable=5121  lag=122
+   ```
+
+5. **Query the table** from any Iceberg engine connected to the same catalog.
 </Steps>
 
-Every key is documented in the [Lakehouse Configuration Reference](/reference/iceberg-configuration/).
+Or declare it with `danube apply`:
+
+```yaml title="desired_state.yaml"
+lakehouse:
+  catalog:
+    type: rest
+    properties:
+      uri: http://polaris:8181/api/catalog
+      warehouse: danube
+  partition: day            # day (default), hour or none, for new tables
+  topics:
+    /default/sensor-data:
+      table: sensor_data
+    /default/clicks:
+      partition: hour       # table "clicks"
+```
+
+A `lakehouse:` section replaces the stored settings as a whole. Try it all locally with [`docker/lakehouse`](https://github.com/danube-messaging/danube/tree/main/docker/lakehouse): Danube, MinIO, an Iceberg REST catalog and a DuckDB query.
+
+### Commands
+
+- `danube cluster lakehouse catalog --type rest|glue|s3tables|none [--property KEY=VALUE]...`
+- `danube cluster lakehouse set [--partition day|hour|none] [--target-file-mb N] [--flush-interval-seconds N] [--poll-interval-seconds N]`
+- `danube cluster lakehouse show`: the settings, with secret catalog properties redacted.
+- `danube cluster lakehouse status`: every exported topic and partition.
+- `danube cluster lakehouse reset --yes`: remove the settings and stop every export. Tables stay.
+- `danube topic lakehouse enable|disable|status <topic>`
 
 ## What happens to each segment
 
 <Steps>
-1. **Discover.** Every `polling.interval_seconds` the runtime asks the cluster for newly sealed segments of each configured topic. Active segments are never touched.
+1. **Discover.** Every poll interval (30s) the broker that owns the topic lists its newly sealed segments. Active segments are never touched.
 
-2. **Decode.** It reads the segment from object storage and decodes the messages. Topics with a JSON Schema or Avro schema get typed columns.
+2. **Decode.** It reads the segment from shared storage and decodes the messages. Topics with a JSON Schema or Avro schema get typed columns.
 
 3. **Write Parquet.** Records are compacted into ZSTD-compressed Parquet files with per-column statistics (min/max, null counts), so engines can skip files.
 
-4. **Commit.** New files are committed atomically to the Iceberg catalog. Readers never see half a commit.
+4. **Commit.** New files are committed atomically to the Iceberg catalog, together with the exported offset of the topic or partition (`danube.offset.<topic>` in the snapshot summary). Readers never see half a commit.
 
-5. **Checkpoint.** Progress is saved per topic under `<output_prefix>/checkpoints/<namespace>/<topic>.json`. After a restart the runtime resumes from the last committed segment (at-least-once).
+5. **Checkpoint.** Progress is also saved under `iceberg/checkpoints/<namespace>/<topic>.json` in the cluster storage. After a restart or a topic move, export resumes from the committed offset, so rows are not duplicated. Parquet-only mode (`--type none`) relies on the checkpoint alone and is at-least-once.
 </Steps>
 
-Topics without a schema get a fixed envelope: `offset`, `publish_time`, `producer_name`, `routing_key`, `schema_id`, `schema_version`, `payload` and `attributes_json`.
+Every row also gets `publish_ts` (timestamp, UTC) and, for partitioned topics, `partition_id`. New tables are partitioned by `day(publish_ts)`. Topics without a schema get a fixed envelope: `offset`, `publish_time`, `producer_name`, `routing_key`, `schema_id`, `schema_version`, `payload` and `attributes_json`.
 
-## Choose where it runs
+<Aside type="note">
+  Rows appear after the segment is sealed (WAL rotation), uploaded to shared storage (every 300s) and flushed (`--flush-interval-seconds`, default 300s). Expect minutes, not seconds.
+</Aside>
 
-The `--role` flag decides which workloads a node runs:
+## Where it runs
 
-<Tabs>
-  <TabItem label="all (default)">
-    The node serves producers and consumers and also runs the lakehouse runtime when `DANUBE_LAKEHOUSE_CONFIG` is set. Without the variable the runtime stays idle. Good for small clusters, dev and staging.
+The broker that owns a topic exports it, on its own `danube-lakehouse` thread pool. When the load manager moves a topic, its export moves too: the old owner flushes and stops, the new owner resumes from the committed offset. Every broker started with `--role all` (the default) takes part. `--role broker` nodes never export.
 
-    ```bash
-    DANUBE_LAKEHOUSE_CONFIG=/etc/danube/lakehouse.yaml \
-      danube up cluster --data-dir /var/lib/danube --single-node
-    ```
-  </TabItem>
-  <TabItem label="lakehouse">
-    A dedicated worker. It joins the cluster but registers as `drained`, so the load manager never places client topics on it. Scale Parquet conversion independently of your brokers.
+### Standalone YAML pipelines
 
-    ```bash
-    DANUBE_LAKEHOUSE_CONFIG=/etc/danube/lakehouse.yaml \
-      danube up cluster --data-dir /var/lib/danube-lakehouse --role lakehouse \
-      --join --admin-listen 0.0.0.0:50051
-    ```
+`DANUBE_LAKEHOUSE_CONFIG` still works for pipelines kept outside the cluster settings, for example on a dedicated `--role lakehouse` worker that registers as `drained` and receives no client topics. On a node where it is set, the YAML file takes precedence and the cluster settings are ignored. See the [Lakehouse Configuration Reference](/reference/iceberg-configuration/).
 
-    Then add it from any machine with `danube cluster node add --node-addr http://<worker>:50051`, as described in [Grow from one to three nodes](/getting-started/broker-modes/#grow-from-one-to-three-nodes).
-  </TabItem>
-  <TabItem label="broker">
-    Serves producers and consumers only and never starts the lakehouse runtime, even if `DANUBE_LAKEHOUSE_CONFIG` is set. Use it for latency-critical brokers next to dedicated lakehouse workers.
-
-    ```bash
-    danube up cluster --data-dir /var/lib/danube --role broker \
-      --seed-nodes broker1:7650,broker2:7650,broker3:7650
-    ```
-  </TabItem>
-</Tabs>
-
-A lakehouse worker needs network access to a broker (`broker.address`), to the object store and to the Iceberg catalog.
+```bash
+DANUBE_LAKEHOUSE_CONFIG=/etc/danube/lakehouse.yaml \
+  danube up cluster --data-dir /var/lib/danube-lakehouse --role lakehouse \
+  --join --admin-listen 0.0.0.0:50051
+```
 
 ## Supported catalogs
 
@@ -133,13 +136,13 @@ A lakehouse worker needs network access to a broker (`broker.address`), to the o
 - **`none`** (default): write Parquet files only, without a catalog.
 
 <Aside type="note">
-  Release binaries and the Docker image are built with the `lakehouse` feature, which includes the REST catalog. For Glue and S3 Tables, build from source with `cargo build --release --features danube-broker/lakehouse-aws`. A binary built without the feature ignores the lakehouse config and logs a warning for `--role lakehouse`.
+  Release binaries and the Docker image are built with the `lakehouse` feature, which includes the REST catalog. For Glue and S3 Tables, build from source with `cargo build --release --features danube-broker/lakehouse-aws`. A broker built without the feature stores and shows the lakehouse settings but does not export; `show` and `status` say so.
 </Aside>
 
 ## Next steps
 
 <CardGrid>
-  <LinkCard title="Lakehouse Configuration Reference" href="/reference/iceberg-configuration/" description="Every key of the DANUBE_LAKEHOUSE_CONFIG file." />
+  <LinkCard title="Lakehouse Configuration Reference" href="/reference/iceberg-configuration/" description="Every key of the DANUBE_LAKEHOUSE_CONFIG file for standalone pipelines." />
   <LinkCard title="Tiered Storage" href="/durability/tiered-storage/" description="Set up the object store the lakehouse runtime reads from." />
   <LinkCard title="Schema Registry" href="/architecture/schema-registry/" description="Register schemas to get typed Iceberg columns." />
 </CardGrid>
