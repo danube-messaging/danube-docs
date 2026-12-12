@@ -16,7 +16,7 @@ danube cluster lakehouse status
 
 ## Try it in 5 minutes
 
-The [`docker/lakehouse`](https://github.com/danube-messaging/danube/tree/main/docker/lakehouse) demo runs Danube, S3 storage ([versitygw](https://github.com/versity/versitygw)) and an Iceberg REST catalog on your machine. It exports the partitioned topic `/default/orders` to the table `default.orders`.
+The [`docker/lakehouse`](https://github.com/danube-messaging/danube/tree/main/docker/lakehouse) demo runs Danube, S3 storage ([versitygw](https://github.com/versity/versitygw)) and an Iceberg REST catalog on your machine. It registers the JSON Schema `orders-value` and exports the partitioned topic `/default/orders` to the table `default.orders`.
 
 <Steps>
 1. **Start it.** The first start builds the Danube image from source, which takes a few minutes.
@@ -27,11 +27,12 @@ The [`docker/lakehouse`](https://github.com/danube-messaging/danube/tree/main/do
    docker compose up -d --build
    ```
 
-2. **Produce some messages.**
+2. **Produce some messages** with the schema, so they become typed columns.
 
    ```bash
    docker exec lakehouse-danube danube produce /default/orders \
-     -m '{"id":1,"item":"book","qty":2}' --count 1000 --interval 10
+     -m '{"id":1,"item":"book","qty":2}' --schema-subject orders-value \
+     --count 1000 --interval 10
    ```
 
 3. **Wait about 5 minutes, then check the export.** Rows appear once segments are sealed and uploaded (see [When rows appear](#when-rows-appear)).
@@ -50,9 +51,13 @@ The [`docker/lakehouse`](https://github.com/danube-messaging/danube/tree/main/do
                   ENDPOINT 'localhost:9000', URL_STYLE 'path', USE_SSL false, REGION 'us-east-1');
    ATTACH 'warehouse' AS lake (TYPE iceberg, ENDPOINT 'http://localhost:8181', AUTHORIZATION_TYPE 'none');
 
-   SELECT partition_id, count(*), min(publish_ts), max(publish_ts)
+   SELECT partition_id, count(*) AS orders, sum(qty) AS total_qty
    FROM lake.default.orders GROUP BY partition_id;
+   -- 0 | 500 | 1000
+   -- 1 | 500 | 1000
    ```
+
+   `id`, `item` and `qty` are columns of their own, typed from the schema.
 
 5. **Clean up** with `docker compose down -v`.
 </Steps>
