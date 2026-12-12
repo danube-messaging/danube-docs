@@ -14,6 +14,53 @@ danube up edge --data-dir /var/lib/danube-edge --name plant-7 \
 
 Devices publish to `plant-7` on port `1883`. Consumers in the cloud read everything from `/plant-7/ingest`.
 
+## Try it on one machine
+
+A local node plays the cloud cluster and an edge node runs next to it on other ports. You need `danube` and an MQTT client such as `mosquitto_pub` (or Docker).
+
+<Steps>
+1. **Start the "cloud" node and create the edge namespace.**
+
+   ```bash
+   danube up standalone --data-dir ./cloud
+   # in another terminal:
+   danube namespace create plant-7
+   ```
+
+2. **Start the edge node** on free ports, pointing at the local node.
+
+   ```bash
+   danube up edge --data-dir ./edge --name plant-7 \
+     --cloud-endpoint http://127.0.0.1:6650 \
+     --listen 127.0.0.1:6660 --raft-port 7660
+   ```
+
+3. **Start a consumer** before publishing: a new subscription starts at the end of the topic.
+
+   ```bash
+   danube consume /plant-7/ingest -s plant-7-reader
+   ```
+
+4. **Publish from a "device".**
+
+   ```bash
+   mosquitto_pub -h 127.0.0.1 -p 1883 -q 1 -t "line-a/sensor-1/temp" -m '{"temperature": 25.5}'
+   # or with Docker:
+   docker run --rm --network host eclipse-mosquitto:2 \
+     mosquitto_pub -h 127.0.0.1 -p 1883 -q 1 -t "line-a/sensor-1/temp" -m '{"temperature": 25.5}'
+   ```
+
+   The consumer prints the message with the MQTT topic as attributes:
+
+   ```
+   Received message (offset=0, size=21B, topic=/plant-7/ingest): {"temperature": 25.5}
+     routing_key: line-a/sensor-1/temp
+     attributes: {"mqtt.topic": "line-a/sensor-1/temp", "edge.node_id": "plant-7"}
+   ```
+
+5. **Test an outage.** Stop the standalone node (the consumer stops too) and publish a few more messages: the edge node keeps them on disk. Start the node again with the same `--data-dir`, then the consumer with the same `-s plant-7-reader`. The edge node replicates what it kept and the consumer receives those messages in order.
+</Steps>
+
 ## When to use edge
 
 <CardGrid>
