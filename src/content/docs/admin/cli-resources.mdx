@@ -331,7 +331,9 @@ cat desired_state.json | danube apply -f -
 `apply` is additive by default. Topics only disappear with `--prune`, and `/system/*` topics are never pruned. Run `--dry-run` before every prune.
 </Aside>
 
-The manifest also accepts `shared_fs` and `write_buffer` sections. Every field is listed in the [manifest reference](/reference/broker-configuration/#desired-state-manifest).
+The manifest also accepts `shared_fs`, `write_buffer`, and `lakehouse` sections. Every field is listed in the [manifest reference](/reference/broker-configuration/#desired-state-manifest).
+
+To toggle Iceberg export on a single topic without writing a manifest, use `danube topic lakehouse enable /default/orders` (see [Danube Iceberg](/lakehouse/overview/)).
 
 ## Next steps
 

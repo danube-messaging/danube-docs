@@ -65,7 +65,7 @@ cargo build --release -p danube-broker
   <TabItem label="With lakehouse">
 
 ```bash
-# Apache Iceberg export; use lakehouse-aws for S3 support
+# Apache Iceberg export (REST catalog, S3/GCS/Azure/fs); use lakehouse-aws for AWS Glue & S3 Tables
 cargo build --release -p danube-broker --features lakehouse
 
 # Check the whole workspace including lakehouse crates

@@ -179,7 +179,7 @@ More in [The Danube CLI](/getting-started/the-danube-cli/).
 - `DANUBE_CLOUD_ENDPOINT`: `--cloud-endpoint` (edge)
 - `DANUBE_CLOUD_TOKEN`: `--cloud-token` (edge)
 - `DANUBE_CLUSTER_SECRET`: secret protecting the auto-tls cluster CA. When unset, one is generated in `<data-dir>/cluster_ca.secret`.
-- `DANUBE_LAKEHOUSE_CONFIG`: path to the lakehouse config that activates Iceberg pipelines on `lakehouse` and `all` nodes. See [Iceberg configuration](/reference/iceberg-configuration/).
+- `DANUBE_LAKEHOUSE_CONFIG`: path to a standalone YAML lakehouse config (`--role lakehouse` or `--role all`), overriding the Raft-managed settings from `danube cluster lakehouse`. See [Iceberg configuration](/reference/iceberg-configuration/).
 
 ### Clients
 
@@ -317,6 +317,7 @@ load_manager:
 - **`object_store`**: `backend`, `root`, `options` and `force`.
 - **`write_buffer`**: same fields as `danube cluster write-buffer enable`.
 - **`load_manager`**: same fields as `danube cluster load-manager`.
+- **`lakehouse`**: Iceberg catalog, defaults, and exported topics (replaces the cluster lakehouse config in Raft as a whole). See [Danube Iceberg](/lakehouse/overview/).
 
 Apply is additive. `--prune` also deletes topics missing from the manifest (only empty, idle ones unless `--force`), and never touches `/system/*`.
 
@@ -354,5 +355,5 @@ Walkthrough in [Crash Recovery](/durability/crash-recovery/).
 <CardGrid>
   <LinkCard title="Broker modes" href="/getting-started/broker-modes/" description="Standalone, cluster and edge, side by side." />
   <LinkCard title="Cluster operations" href="/admin/cli-cluster/" description="Recipes for the settings on this page." />
-  <LinkCard title="Iceberg configuration" href="/reference/iceberg-configuration/" description="Lakehouse settings for DANUBE_LAKEHOUSE_CONFIG." />
+  <LinkCard title="Iceberg configuration" href="/reference/iceberg-configuration/" description="Standalone YAML lakehouse settings for DANUBE_LAKEHOUSE_CONFIG." />
 </CardGrid>

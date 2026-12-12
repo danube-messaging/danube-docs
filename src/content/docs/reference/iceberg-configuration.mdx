@@ -42,8 +42,11 @@ catalog:
 
 # Global Parquet flush thresholds
 compaction:
-  target_parquet_size_mb: 200
+  target_parquet_size_mb: 64
   max_flush_interval_seconds: 300
+
+# Partitioning of new Iceberg tables on publish_ts: day (default), hour, or none
+partition: day
 
 # One Danube topic per Iceberg table
 topics:
@@ -53,8 +56,9 @@ topics:
   - namespace: "default"
     topic: "events"
     table_name: "events"
+    partition: "hour"
     compaction:
-      target_parquet_size_mb: 100
+      target_parquet_size_mb: 32
       max_flush_interval_seconds: 60
 
 # How often to look for new sealed segments
@@ -64,7 +68,11 @@ polling:
 
 ## broker
 
-- **`broker.address`** (required): `host:port` of any broker, without a scheme, for example `broker-0:6650`. Used to discover sealed segments and to resolve schemas from the registry.
+- **`broker.address`** (required): `host:port` of any broker, for example `broker-0:6650`. An optional `http://` or `https://` prefix is accepted. Used to discover sealed segments and to resolve schemas from the registry.
+- **`broker.tls`** (default `false`): use TLS. Automatically enabled when `tls_ca`, `token`, `DANUBE_LAKEHOUSE_TOKEN`, or an `https://` address is set.
+- **`broker.tls_ca`**: path to the CA certificate (PEM) used to verify the broker.
+- **`broker.tls_cert`**, **`broker.tls_key`**: client certificate and private key (PEM) for mTLS (both require `broker.tls_ca`).
+- **`broker.token`**: JWT bearer token for clusters with authentication enabled (falls back to `DANUBE_LAKEHOUSE_TOKEN`).
 
 ## storage
 
@@ -72,7 +80,7 @@ The object store holding the cluster's sealed segments. Parquet files and checkp
 
 - **`storage.backend`** (required): `s3`, `gcs`, `azure` or `fs`.
 - **`storage.root`** (required): bucket or path, for example `s3://my-bucket/danube` or `/mnt/danube`. Use the same root as `danube cluster storage object-store --root`.
-- **`storage.output_prefix`** (default `iceberg`): prefix for checkpoint files, stored at `<output_prefix>/checkpoints/<namespace>/<topic>.json`.
+- **`storage.output_prefix`** (default `iceberg`): prefix for checkpoint files at `<output_prefix>/checkpoints/<namespace>/<topic>.json`, and for Parquet-only files (`catalog.type: none`) at `<output_prefix>/<namespace>/<table_name>/date=YYYY-MM-DD/part-*.parquet`.
 - **`storage.options`** (default empty): backend options, listed below.
 
 <Tabs>
@@ -161,11 +169,15 @@ Only listed topics are exported. Each entry maps one Danube topic to one Iceberg
 - **`partition`**: partitioning of a new table by `publish_ts`: `day` (default), `hour` or `none`. Overrides the top-level `partition`. Has no effect on an existing table.
 - **`compaction`**: per-topic override of the global `compaction` block.
 
+## partition
+
+- **`partition`** (default `day`): Iceberg partitioning applied on `publish_ts` when a new table is created: `day`, `hour`, or `none` (unpartitioned). Existing tables keep their partition spec. Individual entries in `topics` can override this.
+
 ## compaction
 
 When to flush buffered records into a Parquet file. Whichever threshold is reached first wins.
 
-- **`target_parquet_size_mb`** (default `200`): flush when the buffer reaches this size.
+- **`target_parquet_size_mb`** (default `64`): flush when buffered payload bytes reach this size (shared runtime soft cap is `128 MiB` across all topics).
 - **`max_flush_interval_seconds`** (default `300`): flush at least this often.
 
 <Aside type="tip">
@@ -199,7 +211,8 @@ Then add the worker to the cluster with `danube cluster node add --node-addr htt
 
 ## Environment variables
 
-- **`DANUBE_LAKEHOUSE_CONFIG`**: path to this file. On `--role all` or `--role lakehouse` it starts the runtime; when unset, the runtime stays idle. Ignored with `--role broker`.
+- **`DANUBE_LAKEHOUSE_CONFIG`**: path to this YAML file. Takes precedence over Raft cluster lakehouse settings on `--role all` and `--role lakehouse` nodes; ignored with `--role broker`. When unset on `--role all`, the broker uses cluster-managed settings from Raft (and spawns no lakehouse threads if nothing is exported).
+- **`DANUBE_LAKEHOUSE_TOKEN`**: JWT bearer token used when `broker.token` is not set in the YAML file.
 - **`RUST_LOG`**: log levels. Add `danube_iceberg=info` (or `debug` while troubleshooting).
 
 ## Next steps

@@ -119,6 +119,13 @@ The [`docker/lakehouse`](https://github.com/danube-messaging/danube/tree/main/do
    SELECT count(*) FROM lake.default.sensor_data;
    ```
 
+   With `--type none` there is no catalog: query the Parquet files directly, under `<output_prefix>/<namespace>/<table>/` in the cluster storage, for example on a shared filesystem mounted at `/mnt/danube`:
+
+   ```sql
+   SELECT count(*), min(publish_ts), max(publish_ts)
+   FROM read_parquet('/mnt/danube/iceberg/default/sensor_data/**/*.parquet');
+   ```
+
    Add the catalog's authentication options to `ATTACH` (see the [DuckDB Iceberg docs](https://duckdb.org/docs/stable/core_extensions/iceberg/overview)) and credentials for the table files, for example an S3 `CREATE SECRET` as in [Try it in 5 minutes](#try-it-in-5-minutes).
 </Steps>
 
@@ -178,6 +185,13 @@ danube cluster lakehouse set --flush-interval-seconds 30
 ```
 
 Uploads still run every 300s, so the first rows take about 5 minutes. Keep the defaults in production: small segments mean many small Parquet files.
+
+## Common uses
+
+- **Event analytics without ETL:** export typed JSON Schema or Avro streams (`orders`, `clicks`, telemetry) to Iceberg tables without Kafka Connect or Flink.
+- **Parquet archive without a catalog:** `danube cluster lakehouse catalog --type none` compacts sealed segments into ZSTD Parquet files in object storage or on a shared filesystem, ready for DuckDB `read_parquet(...)`.
+- **Edge to Iceberg:** pair [`danube up edge`](/edge/overview/) gateways with a cloud cluster to land device and sensor streams in queryable tables.
+- **Agent audit and evaluation data:** export `--intent audit_log` topics or agent event streams, so tool calls, checkpoints and traces are available in SQL for offline evaluation and cost analysis.
 
 ## Where it runs
 
