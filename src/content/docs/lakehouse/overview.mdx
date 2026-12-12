@@ -14,6 +14,49 @@ danube topic lakehouse enable /default/orders
 danube cluster lakehouse status
 ```
 
+## Try it in 5 minutes
+
+The [`docker/lakehouse`](https://github.com/danube-messaging/danube/tree/main/docker/lakehouse) demo runs Danube, S3 storage ([versitygw](https://github.com/versity/versitygw)) and an Iceberg REST catalog on your machine. It exports the partitioned topic `/default/orders` to the table `default.orders`.
+
+<Steps>
+1. **Start it.** The first start builds the Danube image from source, which takes a few minutes.
+
+   ```bash
+   git clone https://github.com/danube-messaging/danube.git
+   cd danube/docker/lakehouse
+   docker compose up -d --build
+   ```
+
+2. **Produce some messages.**
+
+   ```bash
+   docker exec lakehouse-danube danube produce /default/orders \
+     -m '{"id":1,"item":"book","qty":2}' --count 1000 --interval 10
+   ```
+
+3. **Wait about 5 minutes, then check the export.** Rows appear once segments are sealed and uploaded (see [When rows appear](#when-rows-appear)).
+
+   ```bash
+   docker exec lakehouse-danube danube cluster lakehouse status
+   # /default/orders-part-0  table=orders  broker=…  exported=499  durable=499  lag=0
+   # /default/orders-part-1  table=orders  broker=…  exported=499  durable=499  lag=0
+   ```
+
+4. **Query the table** with [DuckDB](https://duckdb.org/):
+
+   ```sql
+   INSTALL iceberg; LOAD iceberg; INSTALL httpfs; LOAD httpfs;
+   CREATE SECRET (TYPE s3, KEY_ID 'lakehouse', SECRET 'lakehouse-secret',
+                  ENDPOINT 'localhost:9000', URL_STYLE 'path', USE_SSL false, REGION 'us-east-1');
+   ATTACH 'warehouse' AS lake (TYPE iceberg, ENDPOINT 'http://localhost:8181', AUTHORIZATION_TYPE 'none');
+
+   SELECT partition_id, count(*), min(publish_ts), max(publish_ts)
+   FROM lake.default.orders GROUP BY partition_id;
+   ```
+
+5. **Clean up** with `docker compose down -v`.
+</Steps>
+
 ## Why use it
 
 <CardGrid>
@@ -44,7 +87,6 @@ danube cluster lakehouse status
 2. **Choose a catalog.** The settings are stored in Raft and apply to every broker.
 
    ```bash
-   
    danube cluster lakehouse catalog --type rest \
      --property uri=http://polaris:8181/api/catalog --property warehouse=danube
    ```
@@ -64,7 +106,15 @@ danube cluster lakehouse status
    # /default/sensor-data-part-0  table=sensor_data  broker=…  exported=4999  durable=5121  lag=122
    ```
 
-5. **Query the table** from any Iceberg engine connected to the same catalog.
+5. **Query the table** from any Iceberg engine connected to the same catalog: Spark, Trino, DuckDB, Snowflake or Athena. With DuckDB and a REST catalog:
+
+   ```sql
+   INSTALL iceberg; LOAD iceberg;
+   ATTACH 'danube' AS lake (TYPE iceberg, ENDPOINT 'http://polaris:8181/api/catalog');
+   SELECT count(*) FROM lake.default.sensor_data;
+   ```
+
+   Add the catalog's authentication options to `ATTACH` (see the [DuckDB Iceberg docs](https://duckdb.org/docs/stable/core_extensions/iceberg/overview)) and credentials for the table files, for example an S3 `CREATE SECRET` as in [Try it in 5 minutes](#try-it-in-5-minutes).
 </Steps>
 
 Or declare it with `danube apply`:
@@ -84,12 +134,12 @@ lakehouse:
       partition: hour       # table "clicks"
 ```
 
-A `lakehouse:` section replaces the stored settings as a whole. Try it all locally with [`docker/lakehouse`](https://github.com/danube-messaging/danube/tree/main/docker/lakehouse): Danube, MinIO, an Iceberg REST catalog and a DuckDB query.
+A `lakehouse:` section replaces the stored settings as a whole.
 
 ### Commands
 
 - `danube cluster lakehouse catalog --type rest|glue|s3tables|none [--property KEY=VALUE]...`
-- `danube cluster lakehouse set [--partition day|hour|none] [--target-file-mb N] [--flush-interval-seconds N] [--poll-interval-seconds N]`
+- `danube cluster lakehouse set [--partition day|hour|none] [--target-file-mb N] [--flush-interval-seconds N] [--poll-interval-seconds N] [--output-prefix PREFIX]`: `--output-prefix` is the folder under the cluster storage root for checkpoints (default `iceberg`).
 - `danube cluster lakehouse show`: the settings, with secret catalog properties redacted.
 - `danube cluster lakehouse status`: every exported topic and partition.
 - `danube cluster lakehouse reset --yes`: remove the settings and stop every export. Tables stay.
@@ -111,9 +161,18 @@ A `lakehouse:` section replaces the stored settings as a whole. Try it all local
 
 Every row also gets `publish_ts` (timestamp, UTC) and, for partitioned topics, `partition_id`. New tables are partitioned by `day(publish_ts)`. Topics without a schema get a fixed envelope: `offset`, `publish_time`, `producer_name`, `routing_key`, `schema_id`, `schema_version`, `payload` and `attributes_json`.
 
-<Aside type="note">
-  Rows appear after the segment is sealed (WAL rotation), uploaded to shared storage (every 300s) and flushed (`--flush-interval-seconds`, default 300s). Expect minutes, not seconds.
-</Aside>
+### When rows appear
+
+Rows appear after the segment is sealed (WAL rotation), uploaded to shared storage (every 300s) and flushed (`--flush-interval-seconds`, default 300s). Expect minutes, not seconds.
+
+For a quick test, seal small segments and flush often, as the demo does:
+
+```bash
+danube cluster wal --rotate-max-bytes 65536
+danube cluster lakehouse set --flush-interval-seconds 30
+```
+
+Uploads still run every 300s, so the first rows take about 5 minutes. Keep the defaults in production: small segments mean many small Parquet files.
 
 ## Where it runs
 
@@ -139,6 +198,14 @@ DANUBE_LAKEHOUSE_CONFIG=/etc/danube/lakehouse.yaml \
 <Aside type="note">
   Release binaries and the Docker image are built with the `lakehouse` feature, which includes the REST catalog. For Glue and S3 Tables, build from source with `cargo build --release --features danube-broker/lakehouse-aws`. A broker built without the feature stores and shows the lakehouse settings but does not export; `show` and `status` say so.
 </Aside>
+
+## Troubleshooting
+
+- **`show` or `status` says "cluster storage is local-only".** Export reads segments from shared storage. Configure it with `danube cluster storage object-store` or `shared-fs`.
+- **`durable` stays behind what you produced.** Segments are not sealed or uploaded yet. Wait for the next upload (300s) or seal smaller segments for a test (see [When rows appear](#when-rows-appear)).
+- **`durable` grows but `exported` does not.** The broker cannot write to the catalog or the table files. Check the catalog settings with `danube cluster lakehouse show` and the broker log for `danube_iceberg` errors.
+- **Some partitions export and others do not.** Check that every broker uses the shared storage. In versions after 0.19.0, `danube cluster storage show` lists each broker as `applied`, `retrying` (with the last error) or `not reported`. Before that, look for `cluster storage is local-only` in the log of the broker that owns the partition.
+- **`show` says the broker was built without the `lakehouse` feature.** Use a release binary or the Docker image, or build with `--features danube-broker/lakehouse`.
 
 ## Next steps
 

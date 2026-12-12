@@ -62,6 +62,18 @@ export default defineConfig({
                     ],
                 },
                 {
+                    label: 'Edge',
+                    items: [
+                        { label: 'Edge Gateway', slug: 'edge/overview' },
+                    ],
+                },
+                {
+                    label: 'Lakehouse',
+                    items: [
+                        { label: 'Lakehouse with Iceberg', slug: 'lakehouse/overview' },
+                    ],
+                },
+                {
                     label: 'Operate',
                     items: [
                         { label: 'Admin Overview', slug: 'admin/overview' },
@@ -91,14 +103,6 @@ export default defineConfig({
                         { label: 'Authentication (JWT)', slug: 'security/authentication' },
                         { label: 'Authorization (RBAC)', slug: 'security/authorization' },
                         { label: 'Securing a Cluster', slug: 'security/securing-a-cluster' },
-                    ],
-                },
-                {
-                    label: 'Edge & Lakehouse',
-                    collapsed: true,
-                    items: [
-                        { label: 'Edge Gateway', slug: 'edge/overview' },
-                        { label: 'Lakehouse with Iceberg', slug: 'lakehouse/overview' },
                     ],
                 },
                 {

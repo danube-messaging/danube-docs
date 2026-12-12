@@ -42,11 +42,17 @@ Producers publish to **topics**. Consumers read through named **subscriptions**.
 - **Messaging**: partitioned topics, four subscription types (Exclusive, Shared, Failover, Key-Shared), acks, NACKs, retries and dead-letter queues.
 - **Agent building blocks**: lease extension, progress checkpoints, task-tree cancellation and request/reply in the Rust client.
 - **Replay and debugging**: zero-copy topic branching, subscription seek, non-destructive peek and DLQ replay.
-- **Storage**: local WAL plus tiered segments on S3, GCS, Azure Blob or a shared filesystem, with optional Iceberg export.
+- **Storage**: local WAL plus tiered segments on S3, GCS, Azure Blob or a shared filesystem.
 - **Schema registry**: JSON Schema, Avro and Protobuf with compatibility checks, built into the broker.
 - **Security**: TLS, mTLS, auto-generated TLS, JWT and role-based access control.
 - **Operations for agents**: `danube mcp` exposes admin tools and guided prompts to any MCP client.
-- **Edge**: an MQTT gateway that buffers locally and replicates to your cluster.
+
+## Edge and lakehouse
+
+Danube also covers the two ends of a data pipeline, with no extra services to run:
+
+- **Edge gateway.** `danube up edge` accepts MQTT 3.1.1 and 5.0 from devices, writes every message to a local WAL and replicates it to your cluster. When the link drops, messages wait on disk and arrive in order when it returns. Thousands of device topics become one Danube topic, with the MQTT topic kept as an attribute. See [Edge gateway](/edge/overview/).
+- **Lakehouse export.** `danube topic lakehouse enable /default/orders` writes a topic to an Apache Iceberg table and resumes without duplicates after a restart or a topic move. The broker that owns the topic does the export, with no Kafka Connect, Flink or Spark job, and Spark, Trino, DuckDB, Snowflake or Athena can query the table. Topics with a JSON Schema or Avro schema get typed columns. See [Lakehouse with Iceberg](/lakehouse/overview/).
 
 Client libraries are available for Rust, Go, Java and Python. See [Client libraries](/client-libraries/overview/).
 

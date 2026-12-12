@@ -20,6 +20,7 @@ You rarely touch these keys directly. Cluster settings under `/cluster/config/*`
 - **`/cluster/leader`**: current leader broker ID. The Load Manager runs only there.
 - **`/cluster/register/{broker_id}`**: broker registration with `broker_url`, `connect_url`, `admin_addr` (`https://` with TLS, `http://` otherwise) and optional `prom_exporter`. Written at startup with a TTL, removed on graceful shutdown.
 - **`/cluster/brokers/{broker_id}/state`**: lifecycle state `active`, `draining` or `drained`, with a reason such as `lakehouse_only` (nodes started with `--role lakehouse`), `stale_restart` or `sigterm_drain`. The Load Manager only assigns topics to `active` brokers.
+- **`/cluster/storage_status/{broker_id}`**: whether the broker applied `/cluster/config/storage`: `desired`, `applied`, the last `error` and `attempts`. Written by the broker only when the state changes, and removed when the node leaves the cluster. Shown by `danube cluster storage show` (versions after 0.19.0).
 - **`/cluster/brokers/{broker_id}/{namespace}/{topic}`**: topic-to-broker assignment. Each broker watches its own prefix to load and unload topics.
 - **`/cluster/unassigned/{namespace}/{topic}`**: a topic waiting for placement or in the middle of a move. The Load Manager watches this prefix. Markers are written with compare-and-swap, and every marker except an empty one has a unique `id`. The `reason` says what is happening:
   - empty (`null`): a new topic, or a topic whose broker failed;

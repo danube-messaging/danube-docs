@@ -53,6 +53,12 @@ That's the whole setup. No config files, no ZooKeeper, no separate schema regist
 	<Card title="Cheap durability" icon="approve-check">
 		Fast local WAL, with segments tiered to S3, GCS, Azure or a shared filesystem. Built-in schema registry on the same port.
 	</Card>
+	<Card title="Edge gateway for MQTT" icon="random">
+		`danube up edge` takes MQTT from devices, keeps every message on local disk through network outages and replicates it to your cluster.
+	</Card>
+	<Card title="Topics as Iceberg tables" icon="document">
+		`danube topic lakehouse enable /default/orders` and the brokers write the topic to an Apache Iceberg table. No Kafka Connect, no Flink job.
+	</Card>
 </CardGrid>
 
 ## Where to next
@@ -62,6 +68,8 @@ That's the whole setup. No config files, no ZooKeeper, no separate schema regist
 	<LinkCard title="Danube for AI agents" description="Intents, task queues, replay and the MCP server." href="/ai-agents/overview/" />
 	<LinkCard title="Key concepts" description="Topics, subscriptions, intents and modes on one page." href="/introduction/key-concepts/" />
 	<LinkCard title="The danube CLI" description="A quick tour of every command and how to connect." href="/getting-started/the-danube-cli/" />
+	<LinkCard title="Edge gateway" description="Bring MQTT devices into Danube, even over unreliable links." href="/edge/overview/" />
+	<LinkCard title="Lakehouse with Iceberg" description="Query your topics from DuckDB, Spark, Trino or Snowflake." href="/lakehouse/overview/" />
 </CardGrid>
 
 Client libraries: [Rust](https://crates.io/crates/danube-client), [Go](https://pkg.go.dev/github.com/danube-messaging/danube-go), [Java](https://central.sonatype.com/namespace/com.danube-messaging), [Python](https://pypi.org/project/danube-client/).
