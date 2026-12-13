@@ -281,6 +281,20 @@ danube cluster lakehouse status
 
 Details in [Danube Iceberg](/lakehouse/overview/).
 
+## Watch edge nodes
+
+```bash
+danube edge list               # every edge: online or stale, last seen, config version, topics
+danube edge status plant-7     # its topics and their schemas
+danube edge remove plant-7     # forget a retired edge; its topics and data stay
+```
+
+- Needs `ManageCluster`. Any broker answers.
+- "Last seen" is stored every 5 minutes, so an edge shows as stale only after about 7 minutes without a heartbeat.
+- `remove` refuses an edge that still looks online; wait, or add `--force`. An edge that starts again registers again.
+
+Details in [Running Edges](/edge/operations/#watch-the-fleet).
+
 ## Back up the cluster config
 
 `export-config` writes the live Raft config as YAML or JSON. Secrets (JWT secret, object-store credentials, Valkey URL passwords) are replaced with `<redacted>` by default, so the output is safe to share.

@@ -100,7 +100,7 @@ danube up edge --data-dir /var/lib/danube-edge --name plant-7 \
   --cloud-token "$DANUBE_CLOUD_TOKEN"
 ```
 
-Devices publish over MQTT on `0.0.0.0:1883` (change it with `--mqtt-listen`). Every message lands on `/plant-7/ingest` in the cloud cluster. See [Danube Edge](/edge/overview/) for topic mappings and offline buffering.
+Devices publish over MQTT on `0.0.0.0:1883` (change it with `--mqtt-listen`). Every message lands on `/plant-7/ingest` in the cloud cluster, or on your own topics with `--edge-config`. Production setup: [Running Edges](/edge/operations/). See [Danube Edge](/edge/overview/) for topic mappings and offline buffering.
 
 ## Required flags per mode
 
@@ -112,7 +112,7 @@ Devices publish over MQTT on `0.0.0.0:1883` (change it with `--mqtt-listen`). Ev
     `--data-dir`, plus at most one of `--single-node`, `--seed-nodes` or `--join`.
   </Card>
   <Card title="edge" icon="random">
-    `--data-dir`, `--name` and `--cloud-endpoint`. `--cloud-token` and `--mqtt-listen` are optional.
+    `--data-dir`, `--name` and `--cloud-endpoint`. Everything else is optional: cloud token and TLS, device security, mappings and disk settings.
   </Card>
 </CardGrid>
 

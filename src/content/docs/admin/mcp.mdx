@@ -16,8 +16,8 @@ That one command speaks MCP over stdio, which is what IDEs expect. Add it to you
 ## What the server exposes
 
 <CardGrid>
-  <Card title="71 tools" icon="setting">
-    Cluster, topics, schemas, security, diagnostics, logs and metrics. Destructive ones refuse to run without explicit confirmation.
+  <Card title="73 tools" icon="setting">
+    Cluster, topics, schemas, security, edges, diagnostics, logs and metrics. Destructive ones refuse to run without explicit confirmation.
   </Card>
   <Card title="4 prompts" icon="list-format">
     Guided workflows: cluster health check, safe rebalance, schema evolution, and securing a cluster.
@@ -261,6 +261,13 @@ MCP never forces a move that would leave data behind. With `local` cluster stora
 - `create_role`, `get_role`, `list_roles`, `delete_role`.
 - `create_binding`, `get_binding`, `list_bindings`, `delete_binding`.
 - `create_token`, `validate_token`: sign and decode JWTs with a shared secret.
+
+### Edges (2)
+
+- `list_edges`: edge nodes registered with the cluster, online or stale, last seen, config version and topic count.
+- `edge_status`: one edge and the topics it registered, with their schemas.
+
+Both are read-only. Removing an edge stays a CLI action (`danube edge remove`).
 
 ### Diagnostics (3)
 

@@ -65,6 +65,7 @@ export default defineConfig({
                     label: 'Edge',
                     items: [
                         { label: 'Edge Gateway', slug: 'edge/overview' },
+                        { label: 'Running Edges', slug: 'edge/operations' },
                     ],
                 },
                 {

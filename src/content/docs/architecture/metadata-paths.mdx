@@ -114,12 +114,14 @@ See [Reliable Topic Move](/architecture/reliable-topic-move/).
 
 On the central cluster:
 
-- **`/edge_registry/edges/{edge_name}`**: registered edge node (`EdgeState`): identity, active topic mappings, config version and last heartbeat.
-- **`/edge/replicated/{namespace}/{topic}`**: replicated-offset marker for topics received from edge nodes.
+- **`/edge_registry/edges/{edge_name}`**: registered edge node (`EdgeState`): its registered topics and schemas, config version, registration time and last heartbeat. The heartbeat time is written at most every 5 minutes. `danube edge list|status` read it, `danube edge remove` deletes it.
+
+Replicated batches write nothing to Raft. The topic owner drops a batch it already holds by comparing edge offsets with an in-memory watermark, rebuilt from the `edge.offset` attribute of the topic's last message.
 
 On the edge node (its own local Raft):
 
-- **`/edge/checkpoints/{namespace}/{topic}`**: last WAL offset replicated upstream (`u64`). The replicator resumes from here after a restart. For the topic `/edge1/sensors` the key is `/edge/checkpoints/edge1/sensors`.
+- **`/edge/local_readiness/{namespace}/{topic}`**: the last confirmed registration of a topic and its schema, so the edge accepts MQTT after a reboot without the cluster.
+- **`/edge/checkpoints/{namespace}/{topic}`**: last WAL offset replicated upstream (`u64`). The replicator resumes from here after a restart, and WAL files are removed only up to it. For the topic `/edge1/sensors` the key is `/edge/checkpoints/edge1/sensors`.
 
 See [Edge](/edge/overview/).
 
