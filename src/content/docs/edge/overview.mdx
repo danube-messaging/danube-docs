@@ -1,11 +1,11 @@
 ---
 title: Danube Edge
-description: Run danube up edge as a lightweight MQTT gateway that buffers device messages locally and replicates them to a Danube cluster.
+description: Run danube up edge as an MQTT gateway that keeps every device message on local disk and replicates it to a Danube cluster.
 ---
 
 import { Card, CardGrid, LinkCard, Steps, Tabs, TabItem, Aside } from '@astrojs/starlight/components';
 
-Danube Edge brings MQTT devices into your Danube cluster without losing messages when the network drops. One command on a gateway box accepts MQTT, writes every message to a local WAL and replicates it to the cloud cluster in the background.
+Danube Edge brings MQTT devices into your Danube cluster without losing messages when the network drops. One command on a gateway box accepts MQTT, writes every message to a local WAL and replicates it to the cluster in the background.
 
 ```bash
 danube up edge --data-dir /var/lib/danube-edge --name plant-7 \
@@ -13,6 +13,14 @@ danube up edge --data-dir /var/lib/danube-edge --name plant-7 \
 ```
 
 Devices publish to `plant-7` on port `1883`. Consumers in the cloud read everything from `/plant-7/ingest`.
+
+- **Nothing lost offline.** A QoS 1 acknowledgement means the message is on the edge's disk. Through outages and reboots, messages wait there and reach the cluster in order.
+- **Gentle on the cluster.** Edges send few, large batches and rarely touch cluster metadata, so one cluster serves hundreds of edges. Data in the cloud is a few seconds old.
+- **Few topics.** Thousands of device topics become one Danube topic, or a handful you choose with a mapping file.
+- **Secure devices.** TLS, device tokens or certificates, and each device limited to its own MQTT topics.
+- **Visible from the cluster.** `danube edge list` shows which edges are online.
+
+Running edges in production (access, devices, disks, changes, monitoring): see [Running Edges](/edge/operations/).
 
 ## Try it on one machine
 
@@ -50,7 +58,7 @@ A local node plays the cloud cluster and an edge node runs next to it on other p
      mosquitto_pub -h 127.0.0.1 -p 1883 -q 1 -t "line-a/sensor-1/temp" -m '{"temperature": 25.5}'
    ```
 
-   The consumer prints the message with the MQTT topic as attributes:
+   A couple of seconds later the consumer prints the message with the MQTT topic as attributes:
 
    ```
    Received message (offset=0, size=21B, topic=/plant-7/ingest): {"temperature": 25.5}
@@ -58,7 +66,14 @@ A local node plays the cloud cluster and an edge node runs next to it on other p
      attributes: {"mqtt.topic": "line-a/sensor-1/temp", "edge.node_id": "plant-7"}
    ```
 
-5. **Test an outage.** Stop the standalone node (the consumer stops too) and publish a few more messages: the edge node keeps them on disk. Start the node again with the same `--data-dir`, then the consumer with the same `-s plant-7-reader`. The edge node replicates what it kept and the consumer receives those messages in order.
+5. **See the edge from the cluster.**
+
+   ```bash
+   danube edge list
+   danube edge status plant-7
+   ```
+
+6. **Test an outage.** Stop the standalone node (the consumer stops too) and publish a few more messages: the edge node keeps them on disk. Start the node again with the same `--data-dir`, then the consumer with the same `-s plant-7-reader`. The edge replicates what it kept and the consumer receives those messages in order.
 </Steps>
 
 ## When to use edge
@@ -81,24 +96,26 @@ A local node plays the cloud cluster and an edge node runs next to it on other p
 ## Connect a site to your cluster
 
 <Steps>
-1. **Create the edge namespace on the cloud cluster.** The namespace has the same name as the edge node.
+1. **On the cluster: create the edge namespace.** It has the same name as the edge node.
 
    ```bash
    danube namespace create plant-7 --endpoint https://danube.example.com:6650
    ```
 
-2. **Start the edge node on the gateway.**
+   On a cluster with authentication, also give the edge a token: see [Give the edge access](/edge/operations/#give-the-edge-access-to-the-cluster).
+
+2. **On the gateway: start the edge node.**
 
    ```bash
    danube up edge --data-dir /var/lib/danube-edge --name plant-7 \
      --cloud-endpoint https://danube.example.com:6650 \
-     --cloud-token "$DANUBE_CLOUD_TOKEN" \
-     --mqtt-listen 0.0.0.0:1883
+     --cloud-ca-cert /etc/danube/ca.pem \
+     --cloud-token "$EDGE_TOKEN"
    ```
 
-   On start, the edge registers with the cluster, which creates the reliable topic `/plant-7/ingest`.
+   On start, the edge registers with the cluster, which creates the reliable topic `/plant-7/ingest`. Add `--dry-run` first to see the resolved settings without starting anything.
 
-3. **Start a consumer in the cloud.**
+3. **On the cluster: start a consumer.**
 
    ```bash
    danube consume /plant-7/ingest -s plant-7-reader --endpoint https://danube.example.com:6650
@@ -107,30 +124,32 @@ A local node plays the cloud cluster and an edge node runs next to it on other p
 4. **Publish from a device.**
 
    ```bash
-   mosquitto_pub -h <gateway-ip> -p 1883 \
+   mosquitto_pub -h <gateway-ip> -p 1883 -q 1 \
      -t "line-a/sensor-1/temp" \
      -m '{"temperature": 25.5}'
    ```
-
-   The consumer receives the message within a couple of seconds.
 </Steps>
 
-### Edge flags
+### Main edge flags
 
 - **`--data-dir`** (required): local WAL, node identity and replication checkpoints.
-- **`--name`** (required): unique edge name. It is also the namespace of all its topics. Env: `DANUBE_EDGE_NAME`.
-- **`--cloud-endpoint`** (required): gRPC address of the cloud cluster. Env: `DANUBE_CLOUD_ENDPOINT`. Optional only when a `--recovery-config` file provides it.
-- **`--cloud-token`**: JWT used to authenticate to the cloud cluster. Env: `DANUBE_CLOUD_TOKEN`.
-- **`--mqtt-listen`**: MQTT address for devices (default `0.0.0.0:1883`).
+- **`--name`** (required): unique edge name. It is also the cloud namespace of all its topics. Env: `DANUBE_EDGE_NAME`.
+- **`--cloud-endpoint`** (required): address of the cloud cluster. Env: `DANUBE_CLOUD_ENDPOINT`.
+- **`--cloud-token`**, **`--cloud-ca-cert`**: token and CA for a secured cluster. The edge trusts no system roots, so a TLS cluster always needs `--cloud-ca-cert`.
+- **`--mqtt-listen`**: MQTT address for devices (default `0.0.0.0:1883`, or `0.0.0.0:8883` with MQTT TLS).
+- **`--edge-config`**: [your own topic mappings](#split-traffic-into-several-topics).
 
-The edge node also accepts the shared node flags such as `--listen` (default `127.0.0.1:6650`) and `--raft-port` (default `7650`). When you test an edge node on the same machine as a cluster node, move it to free ports, for example `--listen 127.0.0.1:6660 --raft-port 7660`.
+Every flag, including device security and disk settings: [Broker configuration](/reference/broker-configuration/#edge-only).
+
+The edge node also takes the shared node flags such as `--listen` (default `127.0.0.1:6650`) and `--raft-port` (default `7650`). When you run an edge next to a cluster node on one machine, move it to free ports, for example `--listen 127.0.0.1:6660 --raft-port 7660`.
 
 ## What arrives in the cloud
 
 By default every MQTT topic (`#`) goes to one Danube topic, `/<name>/ingest`. Thousands of device topics stay out of the cluster metadata, and the original topic travels with each message as attributes:
 
-- **`mqtt.topic`**: the MQTT topic the device published to, for example `line-a/sensor-1/temp`.
+- **`mqtt.topic`**: the MQTT topic the device published to, for example `line-a/sensor-1/temp`. It is also the message's routing key.
 - **`edge.node_id`**: the edge name, for example `plant-7`.
+- **`mqtt.identity`**: the device identity, when devices authenticate (token subject or certificate name).
 - **MQTT 5 properties**: a content type becomes `mqtt.content_type`, a response topic becomes `mqtt.response_topic`, and each user property `k` becomes `mqtt.user.k`.
 
 Consumers filter or route on these attributes without the devices knowing anything about Danube.
@@ -138,83 +157,84 @@ Consumers filter or route on these attributes without the devices knowing anythi
 ## How a message travels
 
 <Steps>
-1. **MQTT gateway.** Devices connect with MQTT 3.1.1 or 5.0. Each publish is matched against the topic mappings (first match wins) and buffered per topic.
+1. **MQTT gateway.** Devices connect with MQTT 3.1.1 or 5.0. Each publish is matched against the topic mappings (first match wins).
 
-2. **Local WAL.** Batches are written to the WAL in `--data-dir` before anything leaves the box. The WAL survives restarts.
+2. **Local WAL.** Messages are written to the WAL on the edge's disk and synced before anything leaves the box. Only then does a QoS 1 device get its `PUBACK`. Messages that arrive together share one write and one sync.
 
-3. **Replicator.** One background task per topic tails the WAL and sends batches to the cluster over gRPC. After each acknowledged batch it saves a checkpoint.
+3. **Replicator.** One background task per topic reads the WAL and sends batches to the cluster: up to 1,000 messages or 1 MiB, at the latest 2 seconds after the oldest message arrived. After each acknowledged batch it saves a checkpoint.
 
-4. **Offline and back.** If the cluster is unreachable, messages pile up locally. The replicator retries with exponential backoff and jitter, forever, and resumes from the last checkpoint when the link returns.
+4. **Offline and back.** If the cluster is unreachable, messages pile up locally. The replicator retries with backoff, forever, and resumes from the checkpoint when the link returns. The cluster drops batches it has already written, so a resend never duplicates messages.
+
+5. **Cleanup.** Once a WAL file is fully replicated, the edge removes it after a short history. Messages that are not in the cloud yet are never deleted.
 </Steps>
 
 ## Split traffic into several topics
 
-For custom routing, schema validation or batching, pass a recovery file with an `edge:` block. It replaces the default `#` mapping:
+To route device topics to topics of your own, with schema validation or extra attributes, write a mapping file and pass it with `--edge-config`. It replaces the default `#` mapping.
+
+```yaml title="/etc/danube/plant-7.yaml"
+topic_mappings:
+  - mqtt_pattern: "sensors/+/telemetry"
+    danube_topic: "/plant-7/telemetry"
+    schema_subject: "telemetry-events"
+    validation_policy: enforce
+    extract_attributes:
+      device_id: "$1"
+  - mqtt_pattern: "#"
+    danube_topic: "/plant-7/ingest"
+```
 
 ```bash
 danube up edge --data-dir /var/lib/danube-edge --name plant-7 \
-  --recovery-config ./edge-mappings.yaml
+  --cloud-endpoint https://danube.example.com:6650 \
+  --edge-config /etc/danube/plant-7.yaml
 ```
 
-```yaml title="edge-mappings.yaml"
-edge:
-  edge:
-    edge_name: plant-7
-    cluster_url: https://danube.example.com:6650
-    heartbeat_interval_ms: 30000
-  replicator:
-    batch_size: 100
-    batch_timeout_ms: 1000
-  mqtt:
-    listener: "0.0.0.0:1883"
-    max_payload_size: 262144
-    max_connections: 10000
-    ingestion:
-      batch_size: 100
-      batch_timeout_ms: 500
-    topic_mappings:
-      - mqtt_pattern: "device/+/telemetry"
-        danube_topic: "/plant-7/telemetry"
-        schema_subject: "telemetry-v1"
-        validation_policy: "enforce"
-        extract_attributes:
-          device_id: "$1"
-      - mqtt_pattern: "#"
-        danube_topic: "/plant-7/ingest"
-```
-
-A publish to `device/sensor-42/telemetry` matches the first rule, goes to `/plant-7/telemetry` and carries `device_id=sensor-42` next to `mqtt.topic` and `edge.node_id`. A `--cloud-token` passed on the command line still wins over the file.
+A publish to `sensors/press-3/telemetry` matches the first rule, goes to `/plant-7/telemetry` and carries `device_id=press-3` next to `mqtt.topic` and `edge.node_id`. Everything else goes to `/plant-7/ingest`. Without the last `#` rule, publishes that match no rule are acknowledged and dropped.
 
 Mapping fields:
 
-- **`mqtt_pattern`** (required): MQTT filter with `+` (one level, captured as `$1`, `$2`, ...) and `#` (all remaining levels, must be last).
-- **`danube_topic`** (required): target topic. It must start with `/<edge_name>/`, otherwise the edge refuses to start.
-- **`schema_subject`**: schema from the cluster registry, pulled at registration.
-- **`validation_policy`**: `none` (default, stamp the schema id only) or `enforce` (reject payloads that fail validation before they reach the WAL).
-- **`extract_attributes`**: map attribute names to captures such as `$1`.
+- **`mqtt_pattern`** (required): MQTT filter. `+` matches one level and is captured as `$1`, `$2`, ... in order; `#` matches the remaining levels and must be last.
+- **`danube_topic`** (required): a fixed topic under `/<name>/`. Topics are not built from the device topic: one cloud topic per device would flood the cluster.
+- **`schema_subject`**: a schema from the cluster registry. The edge pulls it at registration and stamps its id on each message.
+- **`validation_policy`**: `none` (default) or `enforce`, which needs a `schema_subject`. With `enforce`, the edge drops payloads that fail validation before they reach the WAL.
+- **`extract_attributes`**: attribute names mapped to captures such as `$1`.
 
-Other settings and their defaults:
+The file is checked strictly when the edge starts. Unknown keys, a bad pattern, a topic outside `/<name>/`, the same pattern twice, a `$n` with no matching `+`, or two rules for one topic with different schema or validation stop the edge, with every problem listed. Check a file with `--dry-run`, which prints the mappings it would use:
 
-- **`edge.heartbeat_interval_ms`**: `30000`. The heartbeat also syncs schema changes from the cluster.
-- **`replicator.batch_size`** / **`batch_timeout_ms`**: `100` messages / `1000` ms per replication call.
-- **`mqtt.ingestion.batch_size`** / **`batch_timeout_ms`**: `100` messages / `500` ms per WAL flush.
-- **`mqtt.max_payload_size`**: `262144` bytes (256 KiB).
-- **`mqtt.max_connections`**: `10000`.
+```bash
+danube up edge --data-dir /var/lib/danube-edge --name plant-7 \
+  --cloud-endpoint https://danube.example.com:6650 \
+  --edge-config /etc/danube/plant-7.yaml --dry-run
+```
+
+To change mappings, edit the file and restart the edge. See [Change the mappings](/edge/operations/#change-the-mappings) for what happens to the topics a change leaves behind.
 
 ## Topic readiness and schema sync
 
-A topic accepts MQTT messages only when its local WAL exists, the cluster confirmed the topic, and its schema (if any) was resolved. For a topic that is not ready, the edge withholds the QoS 1 acknowledgement, so devices retry on their own.
+A topic accepts MQTT messages only when its local WAL is open, the cluster has confirmed the topic, and its schema (if any) is known. For a topic that is not ready, the edge withholds the QoS 1 acknowledgement, so devices retry on their own.
 
-A payload that fails `enforce` validation is dropped. MQTT 5 devices get a PUBACK with reason code `0x99` (payload format invalid); MQTT 3.1.1 devices get a normal PUBACK so they stop retrying. Publishes that match no mapping are acknowledged and dropped.
+Without the cluster, the edge still works, also after a reboot. It keeps the last confirmed registration on its own disk: topics without a schema are always ready, and topics with a schema are ready once their schema was cached by an earlier registration. Replication starts when the cluster is reachable again.
 
-If registration fails because the network is down, the heartbeat retries it on the next interval. When a schema changes in the cluster, the heartbeat brings the new version and the edge recompiles its validator without a restart. If a schema or topic is removed, the topic stops accepting messages.
+A payload that fails `enforce` validation is dropped. MQTT 5 devices get a `PUBACK` with reason code `0x99` (payload format invalid); MQTT 3.1.1 devices get a normal `PUBACK` so they stop retrying.
+
+The heartbeat (every 30 seconds) brings schema changes from the cluster: the edge picks up a new schema version without a restart. If a schema or topic is removed in the cluster, the topic stops accepting messages.
+
+## What edge does not do
+
+The gateway is for ingest: devices publish, applications read Danube topics in the cloud.
+
+- **No MQTT subscriptions.** `SUBSCRIBE` is refused, so devices cannot receive messages from the edge. For commands to devices, run a dedicated MQTT broker.
+- **No QoS 2 and no retained messages.** A QoS 2 or retained publish closes the session (MQTT 5 says why).
+- **No Danube producers or consumers on the edge.** The edge's gRPC port refuses them; produce and consume on the cluster.
+- **No MQTT on cluster nodes.** Only `danube up edge` opens an MQTT port.
 
 ## Edge node vs cluster node
 
 <Tabs>
   <TabItem label="Edge node">
     - Speaks MQTT to devices.
-    - Does not vote in Raft or own cluster topics.
+    - Does not vote in the cluster's Raft or own cluster topics.
     - Local WAL only, store and forward.
     - Replicates one way, edge to cluster.
     - Caches schemas pulled from the cluster.
@@ -231,7 +251,7 @@ If registration fails because the network is down, the heartbeat retries it on t
 ## Next steps
 
 <CardGrid>
-  <LinkCard title="Node Modes" href="/getting-started/broker-modes/" description="Compare edge with standalone and cluster nodes." />
+  <LinkCard title="Running Edges" href="/edge/operations/" description="Access, device security, disks, changes, monitoring and troubleshooting." />
   <LinkCard title="Schema Registry" href="/client-libraries/schema-registry/" description="Register the schemas your edge mappings validate against." />
-  <LinkCard title="Authentication" href="/security/authentication/" description="Issue the token your edge node uses with --cloud-token." />
+  <LinkCard title="Node Modes" href="/getting-started/broker-modes/" description="Compare edge with standalone and cluster nodes." />
 </CardGrid>

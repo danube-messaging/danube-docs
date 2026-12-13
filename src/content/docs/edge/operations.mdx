@@ -1,0 +1,219 @@
+---
+title: Running Edges
+description: Run Danube Edge in production. Give it access to the cluster, secure devices, size its disk, change mappings safely, watch the fleet and troubleshoot.
+---
+
+import { Card, CardGrid, LinkCard, Steps, Aside } from '@astrojs/starlight/components';
+
+This page covers what you need to know once an edge leaves your laptop: access to the cluster, device security, disks, changes, monitoring and the usual problems. For what an edge is and a first run, start with [Danube Edge](/edge/overview/).
+
+A production edge, end to end:
+
+```bash
+danube up edge --data-dir /var/lib/danube-edge --name plant-7 \
+  --cloud-endpoint https://danube.example.com:6650 \
+  --cloud-ca-cert /etc/danube/ca.pem --cloud-token "$EDGE_TOKEN" \
+  --mqtt-tls-cert /etc/danube/mqtt.pem --mqtt-tls-key /etc/danube/mqtt-key.pem \
+  --mqtt-auth jwt --mqtt-jwt-secret "$DEVICE_SECRET" \
+  --mqtt-allowed-topics 'devices/{id}/#' \
+  --edge-config /etc/danube/plant-7.yaml \
+  --metrics-listen 0.0.0.0:9040
+```
+
+## Before you deploy
+
+- **One name per edge, for good.** `--name` is the edge's identity and its cloud namespace: all its topics live under `/<name>/`. Keep the name and the data directory together; for a new name, start with a new data directory.
+- **The namespace comes first.** Create it on the cluster (`danube namespace create plant-7`) before the edge starts. Without it the cluster rejects the edge's topics and the edge keeps retrying.
+- **Free ports.** An edge uses the same default ports as a cluster node (`6650`, `7650`). On a machine that also runs a cluster node, move them with `--listen` and `--raft-port`.
+- **Check before you start.** `--dry-run` prints the resolved settings (cloud endpoint, TLS, mappings, disk reserve, WAL retention) and starts nothing.
+
+## Give the edge access to the cluster
+
+On a cluster with authentication, the edge authenticates like any client. It needs the `Replicate` permission on its own namespace, and nothing else:
+
+```bash
+danube auth role create edge-replicator --permissions Replicate
+danube auth binding create edge-plant-7 \
+  --principal-type service_account --principal-name edge-plant-7 \
+  --roles edge-replicator --scope namespace --resource plant-7
+EDGE_TOKEN="$(danube auth token issue --subject edge-plant-7 --ttl 8760h)"
+```
+
+With one binding per edge, a stolen edge token can only write to that edge's namespace. The cluster also refuses data for topics the edge did not register.
+
+Connection to a TLS cluster:
+
+- **`--cloud-ca-cert`**: the CA that signed the cluster's certificate. The edge trusts no system roots, so this is always needed for `https://`. For a public CA, pass the system bundle, for example `/etc/ssl/certs/ca-certificates.crt`.
+- **`--cloud-tls-cert`**, **`--cloud-tls-key`**: a client certificate, when the cluster requires mTLS.
+
+<Aside type="tip">
+Run `danube up edge ... --dry-run`. It warns when an `https://` endpoint has no `--cloud-ca-cert`.
+</Aside>
+
+## Secure the devices
+
+Device security lives on the edge and uses flags only.
+
+<Steps>
+1. **Encrypt the MQTT port.** `--mqtt-tls-cert` and `--mqtt-tls-key` turn on MQTT over TLS, on port `8883` by default.
+
+2. **Pick how devices prove who they are** with `--mqtt-auth`:
+
+   - **`jwt`**: each device sends a token as its MQTT password. Sign device tokens with a secret of their own, `--mqtt-jwt-secret`, never the cluster's: a device token must not work against the cluster.
+
+     ```bash
+     danube auth token create --subject press-3 --jwt-secret "$DEVICE_SECRET" --ttl 8760h
+     mosquitto_pub -h plant-7-gw -p 8883 --cafile mqtt-ca.pem -q 1 \
+       -u press-3 -P "$PRESS3_TOKEN" -t devices/press-3/temp -m '{"t": 25.5}'
+     ```
+
+     The device identity is the token's subject. The session ends when the token expires, even if the device keeps sending.
+
+   - **`mtls`**: each device presents a certificate signed by `--mqtt-tls-ca`. The identity is the certificate's common name, or its first DNS name.
+
+3. **Limit each device to its own topics** with `--mqtt-allowed-topics 'devices/{id}/#'`. `{id}` is the device identity. A publish outside the rule is refused: MQTT 5 devices get `PUBACK` reason `0x87`; MQTT 3.1.1 has no refusal code, so the edge closes the connection.
+</Steps>
+
+Every message from an authenticated device carries its identity in the `mqtt.identity` attribute, so consumers know which device sent it. Only the same identity can take over a session with the same client id.
+
+## Plan the edge disk
+
+The edge holds the only copy of a message until the cluster has it. Three settings decide how safe and how big that copy is.
+
+- **When a `PUBACK` is sent: `--mqtt-durability`.** `fsync` (default) waits until the WAL is synced to disk and survives a power loss. `os-cache` acknowledges after the write to the OS cache: faster on slow flash, survives a crash of the edge but not a power loss.
+- **Where the WAL lives: `--wal-dir`.** Put it on a different disk from `--data-dir`, for example a larger or faster one.
+- **The free-space reserve: `--min-free-disk`** (default `5%`, or a size such as `2GiB`). Below it, the edge refuses new messages: QoS 1 devices get no `PUBACK` and retry later, QoS 0 messages are dropped and counted. Unreplicated messages are never deleted to make room.
+
+Replicated data is removed for you. Edge WAL files are rotated at 64 MiB or every hour, and a file is removed once every message in it is in the cloud and it is older than the short history the edge keeps (1 hour, at most 1 GiB per topic). While the cluster is unreachable, nothing is removed.
+
+Size the disk for the longest outage you want to ride out:
+
+```
+disk needed ≈ message rate × message size × outage length + 1 GiB per topic + reserve
+e.g.  200 msg/s × 1 KB × 24 h ≈ 17 GB, plus history and reserve
+```
+
+## Change the mappings
+
+Mappings come from the `--edge-config` file and are read once, at start. A change is an edit and a restart:
+
+<Steps>
+1. **Check the new file** without stopping the running edge:
+
+   ```bash
+   danube up edge --data-dir /var/lib/danube-edge --name plant-7 \
+     --cloud-endpoint https://danube.example.com:6650 \
+     --edge-config /etc/danube/plant-7.new.yaml --dry-run
+   ```
+
+   Any problem in the file is listed and nothing starts.
+
+2. **Swap the file and restart the edge.** On `SIGTERM` the edge stops reading, writes what it holds and sends those `PUBACK`s before it exits. QoS 1 devices resend anything not acknowledged, once the edge is back.
+</Steps>
+
+What a change does to existing data:
+
+- **A new mapping** creates its topic in the cluster at start, like the first time.
+- **A removed mapping** leaves its topic in the cluster with all its data. If the edge still holds messages for it that are not in the cloud yet, it keeps sending them after the restart until they are all there, then stops (log: `unmapped topic drained`). Nothing is lost by removing a mapping during an outage.
+- **Several rules for one topic** must agree on `schema_subject` and `validation_policy`: schema and validation belong to the topic, not the rule. The edge refuses a file where they differ.
+
+Each start registers the edge's topic list with the cluster again: `danube edge status plant-7` shows the new list. The config version in `danube edge list` goes up with every registration and every schema change of the edge's topics.
+
+## Watch the fleet
+
+From any cluster node:
+
+```bash
+danube edge list               # every edge: online or stale, last seen, config version, topics
+danube edge status plant-7     # one edge: its topics and their schemas
+```
+
+```
+Edge plant-7: online (last seen 35s ago, registered 35s ago)
+Config version: 2
+Topics: 2
+  /plant-7/ingest  no schema
+  /plant-7/telemetry  schema telemetry-events v3
+```
+
+An edge sends a heartbeat every 30 seconds, but the cluster stores "last seen" only every 5 minutes, to keep hundreds of edges off its metadata log. So an edge is shown as **stale** after about 7 minutes without a heartbeat, not after 30 seconds. Both commands need `ManageCluster`. AI assistants get the same view through the read-only MCP tools `list_edges` and `edge_status` ([MCP server](/admin/mcp/)).
+
+### Metrics on the edge
+
+Start the edge with `--metrics-listen` to expose Prometheus metrics. Labels are Danube topics, never device topics, so the number of series stays small.
+
+- **Not in the cloud yet:** `edge_wal_head_offset - edge_replicated_offset`, per topic, in messages.
+- **Link to the cluster:** `edge_replicator_connected` (1 or 0 per topic), `edge_replicator_batches_sent_total`, `edge_replicator_messages_sent_total`, `edge_replicator_batch_errors_total`.
+- **Disk:** `edge_wal_disk_free_bytes`, `edge_wal_disk_total_bytes`, `edge_wal_disk_low` (1 while new messages are refused).
+- **Devices:** `mqtt_connections_active`, `mqtt_connections_total`, `mqtt_connections_rejected_total`, `mqtt_messages_received_total`.
+- **Dropped messages:** `mqtt_messages_dropped_total` with a `reason`, for example `no_mapping`, `validation_failed`, `disk_full`, `not_authorized`, `token_expired`.
+
+Worth an alert:
+
+- The unreplicated count keeps growing: the link is down or too slow, and the disk is filling.
+- `edge_wal_disk_low` is 1: devices are being refused.
+- `edge_replicator_connected` is 0 for more than a few minutes.
+- `mqtt_messages_dropped_total` grows for `no_mapping` or `validation_failed`: devices send what the mappings or schema do not expect.
+
+## Run it as a service
+
+Stopping with `SIGTERM` is safe at any time. Give the edge a few seconds to write what it holds, for example with systemd:
+
+```ini title="/etc/systemd/system/danube-edge.service"
+[Unit]
+Description=Danube Edge plant-7
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/danube/edge.env
+ExecStart=/usr/local/bin/danube up edge --data-dir /var/lib/danube-edge --name plant-7 \
+  --cloud-endpoint https://danube.example.com:6650 --cloud-ca-cert /etc/danube/ca.pem \
+  --edge-config /etc/danube/plant-7.yaml
+Restart=always
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Keep secrets out of the command line: the edge reads `DANUBE_CLOUD_TOKEN` and `DANUBE_MQTT_JWT_SECRET` from the environment (here `/etc/danube/edge.env`).
+
+To upgrade, replace the binary and restart. The edge resumes replication from its checkpoints.
+
+## Retire an edge
+
+<Steps>
+1. **Let it finish.** Stop the devices, then wait until `edge_wal_head_offset - edge_replicated_offset` is 0 for every topic, so the cluster has everything.
+
+2. **Stop the edge** and remove its data directory when you no longer need it.
+
+3. **Remove it from the cluster.**
+
+   ```bash
+   danube edge remove plant-7
+   ```
+
+   The cluster forgets the edge; its topics and their data stay. An edge that still looks online (a heartbeat in the last 7 minutes) is refused, so a running edge is not removed by mistake: wait, or pass `--force`. A removed edge that starts again simply registers again.
+</Steps>
+
+## Troubleshooting
+
+- **Devices get no `PUBACK` and keep retrying.** The topic is not ready, or the disk is below its reserve. The log says which: `NOT READY` names the topic, and `edge_wal_disk_low` is 1 for a full disk.
+- **`the cluster rejected some topics (does namespace 'plant-7' exist?)`.** Create the namespace on the cluster. The edge retries on its own, no restart needed.
+- **A schema topic is not ready after a reboot without the cluster.** The edge has not seen that topic's schema yet (first start, or a new mapping). It becomes ready as soon as the cluster is reachable. Topics without a schema are always ready offline.
+- **The edge cannot reach a TLS cluster.** Check `--cloud-ca-cert`, and that the cluster's certificate names the host in `--cloud-endpoint`. The error in the log includes the cause.
+- **A permission error from the cluster.** The edge token lacks `Replicate` on the edge's namespace, or was issued for another edge.
+- **MQTT 5 `PUBACK` `0x99`.** The payload failed `enforce` validation against the topic's schema. MQTT 3.1.1 devices get a normal `PUBACK` and the message is dropped; watch `mqtt_messages_dropped_total{reason="validation_failed"}`.
+- **MQTT 5 `PUBACK` `0x87`, or MQTT 3.1.1 connections closing after a publish.** The topic is outside `--mqtt-allowed-topics` for that device.
+- **`CONNACK` refused.** Bad or expired credentials (`0x04` on MQTT 3.1.1, `0x86` on MQTT 5), or no usable identity, such as a token without a subject or a certificate without a name (`0x05` / `0x87`).
+- **The edge does not start after a mapping change.** Run the same command with `--dry-run`: it lists every problem in the file.
+- **A producer or consumer gets `edge nodes ingest MQTT only`.** It points at the edge. Produce and consume on the cluster.
+
+## Next steps
+
+<CardGrid>
+  <LinkCard title="Danube Edge" href="/edge/overview/" description="How the gateway works, mappings and readiness." />
+  <LinkCard title="Broker configuration" href="/reference/broker-configuration/#edge-only" description="Every edge flag and environment variable." />
+  <LinkCard title="Authorization" href="/security/authorization/" description="Roles, bindings and tokens on the cluster." />
+</CardGrid>

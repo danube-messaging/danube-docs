@@ -69,7 +69,7 @@ Scopes nest like this:
 - **`ManageSchema`**: register, read and delete schemas, set compatibility, attach schemas to topics.
 - **`ManageBroker`**: list brokers, inspect load, unload and activate brokers.
 - **`ManageCluster`**: `danube cluster status`, Raft membership, live cluster settings (`storage`, `wal`, `write-buffer`, `load-manager`), `export-config`, rebalancing, `danube apply`, roles and bindings, and `danube auth token issue|revoke`.
-- **`Replicate`**: reserved for replication between brokers.
+- **`Replicate`**: what an [edge node](/edge/operations/#give-the-edge-access-to-the-cluster) needs to register and send its data. Bind it at namespace scope, to the edge's own namespace.
 
 <Aside type="tip">
 `ManageTopic` does not include `ReadPayload`. An operator or AI agent can create topics and debug stuck consumers without ever seeing message contents. Grant `ReadPayload` only to principals that may read data.

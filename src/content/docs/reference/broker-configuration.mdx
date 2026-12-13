@@ -92,10 +92,25 @@ With none of them, a fresh data directory bootstraps a single-node cluster and p
 
 - **`--name <NAME>`**: unique name of this edge node. Required. Env: `DANUBE_EDGE_NAME`.
 - **`--cloud-endpoint <URL>`**: cloud Danube cluster to replicate to, e.g. `https://danube.example.com:6650`. Required unless `--recovery-config` supplies it. Env: `DANUBE_CLOUD_ENDPOINT`.
-- **`--cloud-token <TOKEN>`**: token used to authenticate to the cloud cluster. Env: `DANUBE_CLOUD_TOKEN`.
-- **`--mqtt-listen <ADDR>`**: MQTT listen address. Default `0.0.0.0:1883`.
+- **`--cloud-token <TOKEN>`**: token used to authenticate to the cloud cluster. It needs `Replicate` on the edge's namespace. Env: `DANUBE_CLOUD_TOKEN`.
+- **`--cloud-ca-cert <FILE>`**: CA that signed the cluster's certificate. Needed for any TLS cluster: the edge trusts no system roots. Env: `DANUBE_CLOUD_CA_CERT`.
+- **`--cloud-tls-cert <FILE>`**, **`--cloud-tls-key <FILE>`**: client certificate and key for a cluster that requires mTLS. Env: `DANUBE_CLOUD_TLS_CERT`, `DANUBE_CLOUD_TLS_KEY`.
+- **`--edge-config <FILE>`**: MQTT-to-Danube topic mappings, a YAML file with a `topic_mappings:` list, read once at start and checked strictly. Wins over mappings in `--recovery-config`. Default: all MQTT to `/<name>/ingest`. Env: `DANUBE_EDGE_CONFIG`.
+- **`--mqtt-listen <ADDR>`**: MQTT listen address. Default `0.0.0.0:1883`, or `0.0.0.0:8883` with `--mqtt-tls-cert`.
+- **`--mqtt-durability <fsync|os-cache>`**: when a QoS 1 publish is acknowledged: after the WAL is synced to disk (`fsync`, default, survives power loss) or after the write to the OS cache (`os-cache`, survives a crash only). Env: `DANUBE_MQTT_DURABILITY`.
+- **`--min-free-disk <SIZE>`**: free space to keep on the WAL disk, as a percentage or a size (`5%`, `2GiB`, `500MB`). Below it, MQTT messages are refused; unreplicated data is never deleted. Default `5%`. Env: `DANUBE_EDGE_MIN_FREE_DISK`.
 
-See [Danube Edge](/edge/overview/) for topic mapping and replication.
+Device security:
+
+- **`--mqtt-tls-cert <FILE>`**, **`--mqtt-tls-key <FILE>`**: server certificate and key for MQTT over TLS. Env: `DANUBE_MQTT_TLS_CERT`, `DANUBE_MQTT_TLS_KEY`.
+- **`--mqtt-tls-ca <FILE>`**: CA that signs device certificates. Every device must then present one (mTLS). Env: `DANUBE_MQTT_TLS_CA`.
+- **`--mqtt-auth <none|jwt|mtls>`**: how devices authenticate: no check, a token in the MQTT password, or a client certificate. Default `none`. Env: `DANUBE_MQTT_AUTH`.
+- **`--mqtt-jwt-secret <SECRET>`**: secret that signs device tokens (`--mqtt-auth jwt`). Use one of its own, never the cluster's. Env: `DANUBE_MQTT_JWT_SECRET`.
+- **`--mqtt-allowed-topics <FILTER>`**: MQTT filter devices may publish to; `{id}` is the device identity, e.g. `'devices/{id}/#'`. Default: any mapped topic. Env: `DANUBE_MQTT_ALLOWED_TOPICS`.
+
+Edge storage is always local, with its own defaults: WAL files rotate at 64 MiB or hourly, and a file is removed once fully replicated, keeping 1 hour or 1 GiB of replicated history per topic. `--dry-run` prints them.
+
+See [Danube Edge](/edge/overview/) for topic mapping and replication, and [Running Edges](/edge/operations/) for production setup.
 
 ### Data directory
 
@@ -178,6 +193,10 @@ More in [The Danube CLI](/getting-started/the-danube-cli/).
 - `DANUBE_EDGE_NAME`: `--name` (edge)
 - `DANUBE_CLOUD_ENDPOINT`: `--cloud-endpoint` (edge)
 - `DANUBE_CLOUD_TOKEN`: `--cloud-token` (edge)
+- `DANUBE_CLOUD_CA_CERT`, `DANUBE_CLOUD_TLS_CERT`, `DANUBE_CLOUD_TLS_KEY`: cloud TLS (edge)
+- `DANUBE_EDGE_CONFIG`: `--edge-config` (edge)
+- `DANUBE_MQTT_DURABILITY`, `DANUBE_EDGE_MIN_FREE_DISK`: `--mqtt-durability`, `--min-free-disk` (edge)
+- `DANUBE_MQTT_TLS_CERT`, `DANUBE_MQTT_TLS_KEY`, `DANUBE_MQTT_TLS_CA`, `DANUBE_MQTT_AUTH`, `DANUBE_MQTT_JWT_SECRET`, `DANUBE_MQTT_ALLOWED_TOPICS`: device security (edge)
 - `DANUBE_CLUSTER_SECRET`: secret protecting the auto-tls cluster CA. When unset, one is generated in `<data-dir>/cluster_ca.secret`.
 - `DANUBE_LAKEHOUSE_CONFIG`: path to a standalone YAML lakehouse config (`--role lakehouse` or `--role all`), overriding the Raft-managed settings from `danube cluster lakehouse`. See [Iceberg configuration](/reference/iceberg-configuration/).
 
@@ -346,7 +365,7 @@ Every field is optional; only fields present in the file override the node:
 - **`load_manager`**: same structure as in the manifest.
 - **`auth`**: auth mode, TLS files, JWT settings and super admins.
 - **`broker_addr`**, **`admin_addr`**: bind address overrides.
-- **`edge`**: full edge configuration with custom MQTT topic mappings. Read in edge mode, never written by `export-config`.
+- **`edge`**: full edge configuration, including MQTT topic mappings and batching settings. Read in edge mode, never written by `export-config`. For mappings alone, prefer `--edge-config`, which is checked strictly and wins over this block.
 
 Walkthrough in [Crash Recovery](/durability/crash-recovery/).
 
