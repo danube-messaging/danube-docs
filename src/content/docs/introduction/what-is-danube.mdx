@@ -43,7 +43,7 @@ Producers publish to **topics**. Consumers read through named **subscriptions**.
 - **Agent building blocks**: lease extension, progress checkpoints, task-tree cancellation and request/reply in the Rust client.
 - **Replay and debugging**: zero-copy topic branching, subscription seek, non-destructive peek and DLQ replay.
 - **Storage**: local WAL plus tiered segments on S3, GCS, Azure Blob or a shared filesystem.
-- **Schema registry**: JSON Schema, Avro and Protobuf with compatibility checks, built into the broker.
+- **Schema registry**: JSON Schema, Avro and simple types (string, number, bytes) with compatibility checks and safe deletes, built into the broker.
 - **Security**: TLS, mTLS, auto-generated TLS, JWT and role-based access control.
 - **Operations for agents**: `danube mcp` exposes admin tools and guided prompts to any MCP client.
 

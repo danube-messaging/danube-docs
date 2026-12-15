@@ -122,6 +122,8 @@ Optional:
 - **with_schema_version(subject, v)**: pin to schema version `v`.
 - **with_schema_min_version(subject, v)**: use version `v` or newer.
 - **with_schema_reference(SchemaReference)**: low-level form of the three schema methods above.
+
+The producer resolves its schema when it is created, so an unknown subject or version fails at `create()`, not on the first send. Versions start at 1. A producer does not bind the topic to its subject: on a topic bound to another subject it is refused.
 - **with_options(ProducerOptions)**: retry and backoff settings.
 
 Producer methods:

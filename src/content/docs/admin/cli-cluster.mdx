@@ -331,7 +331,7 @@ danube auth binding create orders-app-produce \
 danube auth token issue --subject orders-app --ttl 720h
 ```
 
-- **Permissions**: `Lookup`, `Produce`, `Consume`, `Replicate`, `ManageNamespace`, `ManageTopic`, `ManageSchema`, `ManageBroker`, `ManageCluster`.
+- **Permissions**: `Lookup`, `Produce`, `Consume`, `Replicate`, `ReadPayload`, `ReadSchema`, `ManageNamespace`, `ManageTopic`, `ManageSchema`, `ManageBroker`, `ManageCluster`.
 - **Scopes**: `cluster` (no `--resource`), `namespace` (`--resource default`) or `topic` (`--resource /default/orders`).
 
 ### Inspect and clean up

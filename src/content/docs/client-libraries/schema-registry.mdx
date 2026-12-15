@@ -134,7 +134,7 @@ danube consume /default/user-events -s schema-check
 
 ## Register schemas from code
 
-Every client exposes a schema client on the same connection. Registering identical content again returns the existing id, so it is safe to run at startup.
+Every client exposes a schema client on the same connection. Registering identical content again returns the existing version, so it is safe to run at startup. The registry stores the schema text exactly as you send it, and returns that same text on every read.
 
 <Tabs syncKey="client-lang">
 <TabItem label="Rust">
@@ -279,8 +279,8 @@ avro_id = await (
 
 Rust registration builder:
 
-- **with_type(SchemaType)**: `JsonSchema`, `Avro`, `Protobuf`, `String`, `Number` or `Bytes`.
-- **with_schema_data(bytes)**: the schema definition.
+- **with_type(SchemaType)**: `JsonSchema`, `Avro`, `String`, `Number` or `Bytes`.
+- **with_schema_data(bytes)**: the schema definition, required for `JsonSchema` and `Avro`. `String`, `Number` and `Bytes` take none.
 - **with_description(text)**, **with_created_by(name)**, **with_tags(vec)**: optional metadata.
 - **execute()**: registers and returns the schema id (`u64`).
 
@@ -325,6 +325,81 @@ Rust registration builder:
 </TabItem>
 </Tabs>
 
+## Send Avro
+
+An Avro payload is a plain Avro datum: the record's binary encoding, with no container file header and no magic byte. The schema travels separately, as `(schema_id, schema_version)` on the message.
+
+<Tabs syncKey="client-lang">
+<TabItem label="Rust">
+
+```rust title="Encode an Avro datum (apache-avro)"
+use apache_avro::{to_avro_datum, types::Record, Schema};
+
+let schema = Schema::parse_str(avro_schema)?;
+let mut record = Record::new(&schema).unwrap();
+record.put("user_id", "user-123");
+record.put("event", "login");
+record.put("timestamp", 1_700_000_000i64);
+record.put("metadata", apache_avro::types::Value::Union(0, Box::new(apache_avro::types::Value::Null)));
+
+let mut producer = client
+    .new_producer()
+    .with_topic("/default/user-events-avro")
+    .with_name("avro-producer")
+    .with_schema_subject("user-events-avro")
+    .build()?;
+producer.create().await?;
+producer.send(to_avro_datum(&schema, record)?, None).await?;
+```
+
+</TabItem>
+<TabItem label="Go">
+
+```go title="Encode an Avro datum (goavro)"
+codec, _ := goavro.NewCodec(avroSchema)
+payload, _ := codec.BinaryFromNative(nil, map[string]interface{}{
+    "user_id":   "user-123",
+    "event":     "login",
+    "timestamp": int64(1700000000),
+})
+producer.Send(ctx, payload, nil)
+```
+
+</TabItem>
+<TabItem label="Java">
+
+```java title="Encode an Avro datum (Apache Avro)"
+Schema schema = new Schema.Parser().parse(avroSchema);
+GenericRecord record = new GenericData.Record(schema);
+record.put("user_id", "user-123");
+record.put("event", "login");
+record.put("timestamp", 1700000000L);
+
+ByteArrayOutputStream out = new ByteArrayOutputStream();
+BinaryEncoder encoder = EncoderFactory.get().binaryEncoder(out, null);
+new GenericDatumWriter<GenericRecord>(schema).write(record, encoder);
+encoder.flush();
+producer.send(out.toByteArray(), Map.of());
+```
+
+</TabItem>
+<TabItem label="Python">
+
+```python title="Encode an Avro datum (fastavro)"
+import io
+import fastavro
+
+parsed = fastavro.parse_schema(json.loads(avro_schema))
+buf = io.BytesIO()
+fastavro.schemaless_writer(buf, parsed, {"user_id": "user-123", "event": "login", "timestamp": 1700000000})
+await producer.send(buf.getvalue())
+```
+
+</TabItem>
+</Tabs>
+
+To decode, fetch the version the message names (`get_schema_version(schema_id, schema_version)`) and read the datum with it: `from_avro_datum`, `BinaryToNative`, `GenericDatumReader` or `schemaless_reader`. The CLI does both sides: `danube produce` takes JSON for an Avro subject and encodes it, and `danube consume` decodes it.
+
 ## Look up schemas
 
 <Tabs syncKey="client-lang">
@@ -336,6 +411,9 @@ println!("id={} v{} type={}", latest.schema_id, latest.version, latest.schema_ty
 println!("{}", latest.schema_definition_as_string().unwrap_or_default());
 
 let versions = schema_client.list_versions("user-events").await?; // Vec<u32>
+
+// One exact version, soft-deleted ones included
+let v1 = schema_client.get_subject_version("user-events", 1).await?;
 
 // Resolve the schema a message was written with
 if let Some(id) = message.schema_id {
@@ -352,6 +430,7 @@ fmt.Printf("Schema ID: %d, version %d\n", schema.SchemaID, schema.Version)
 
 versions, _ := client.Schema().ListVersions(ctx, "user-events")
 subjects, _ := client.Schema().ListSubjects(ctx)
+v1, _ := client.Schema().GetSubjectVersion(ctx, "user-events", 1) // soft-deleted ones included
 ```
 
 </TabItem>
@@ -363,6 +442,7 @@ System.out.println("Schema ID: " + schema.schemaId() + ", version " + schema.ver
 
 List<SchemaVersionInfo> versions = schemaClient.listVersions("user-events");
 List<SubjectSummary> subjects = schemaClient.listSubjects();
+SchemaInfo v1 = schemaClient.getSubjectVersion("user-events", 1); // soft-deleted ones included
 ```
 
 </TabItem>
@@ -374,6 +454,7 @@ print(f"Schema ID: {schema.schema_id}, version {schema.version}")
 
 versions = await schema_client.list_versions("user-events")
 subjects = await schema_client.list_subjects()
+v1 = await schema_client.get_subject_version("user-events", 1)  # soft-deleted ones included
 ```
 
 </TabItem>
@@ -382,9 +463,10 @@ subjects = await schema_client.list_subjects()
 From the CLI:
 
 ```bash
-danube schema list
+danube schema list                                # subjects with an active version
 danube schema get --subject user-events
-danube schema versions user-events
+danube schema get --subject user-events --version 1  # soft-deleted versions too
+danube schema versions user-events                 # active versions
 ```
 
 ## Consume and decode
@@ -453,6 +535,8 @@ Each subject has a compatibility mode that every new version must pass:
 - **forward**: the old schema can read data written with the new one. Upgrade producers first.
 - **full**: both directions. For critical, long-lived data.
 - **none**: no checks. Development only.
+
+For JSON Schema, `backward` means every message valid under the old schema is valid under the new one. Adding an optional field passes; adding a required field, or changing a type, an `enum` or a `const`, fails. A change the checker cannot prove safe is reported as incompatible.
 
 Check a candidate before you register it:
 
@@ -533,15 +617,65 @@ danube schema set-compatibility user-events --mode full
 
 Changing the mode needs the `ManageSchema` permission when auth is on. In Rust, `schema_client.set_compatibility_mode(subject, CompatibilityMode::Full)` does the same.
 
+## Delete schemas
+
+A delete is soft by default: the version is hidden from listings and from "latest", but it stays readable by id and version, so messages already stored with it still decode. A permanent delete removes it, and is refused with `FailedPrecondition` while a topic or an edge uses the subject, unless you pass `force`.
+
+<Tabs syncKey="client-lang">
+<TabItem label="Rust">
+
+```rust title="Delete versions and subjects"
+// (subject, version, permanent, force)
+schema_client.delete_version("user-events", 1, false, false).await?; // soft
+schema_client.delete_subject("user-events", true, false).await?;     // permanent, guarded
+```
+
+</TabItem>
+<TabItem label="Go">
+
+```go title="Delete versions and subjects"
+// (ctx, subject, version, permanent, force)
+client.Schema().DeleteVersion(ctx, "user-events", 1, false, false) // soft
+client.Schema().DeleteSubject(ctx, "user-events", true, false)     // permanent, guarded
+```
+
+</TabItem>
+<TabItem label="Java">
+
+```java title="Delete versions and subjects"
+// (subject, version, permanent, force)
+schemaClient.deleteSchemaVersion("user-events", 1, false, false); // soft
+schemaClient.deleteSubject("user-events", true, false);           // permanent, guarded
+```
+
+</TabItem>
+<TabItem label="Python">
+
+```python title="Delete versions and subjects"
+await schema_client.delete_schema_version("user-events", 1)             # soft
+await schema_client.delete_subject("user-events", permanent=True)       # permanent, guarded
+```
+
+</TabItem>
+</Tabs>
+
+```bash
+danube schema delete user-events --version 1 --confirm              # soft
+danube schema delete user-events --permanent --confirm              # refused while in use
+danube schema delete user-events --permanent --force --confirm
+```
+
 ## Enforce schemas on the broker
 
 A topic's validation policy decides what happens to messages that do not match its subject:
 
 - **none**: no checks.
-- **warn**: the broker logs a warning and accepts the message.
-- **enforce**: the broker rejects messages with a missing, unknown or mismatched schema id.
+- **warn**: the broker runs the same checks, logs a warning on failure and accepts the message.
+- **enforce**: the broker rejects, with `InvalidArgument`, a message whose schema id or version is missing, unknown or from another subject.
 
-`--enable-payload-validation` goes further and checks the payload itself against the schema, not just the id.
+`--enable-payload-validation` goes further and checks the payload itself against the exact version the message names.
+
+Only admins bind topics: a producer never changes a topic's subject. On a bound topic, a producer that names another subject is refused with `FailedPrecondition`. A binding change made through any broker takes effect at once, on every partition.
 
 ```bash
 # Bind a subject and set the policy
@@ -567,9 +701,12 @@ Review the result, save it to a file and register it with `danube schema registe
 ## Schema types
 
 - **JSON Schema** (`json_schema`): JSON payloads, web APIs, general purpose.
-- **Avro** (`avro`): compact binary records, data pipelines.
-- **Protobuf** (`protobuf`): `.proto` definitions, cross-language RPC.
-- **String** and **Bytes**: simple typed payloads without a structured schema.
+- **Avro** (`avro`): compact binary records (plain datums), data pipelines.
+- **Number** (`number`): a number as UTF-8 decimal text, such as `21.5` or `-3`. Sensor readings, metrics.
+- **String** (`string`): UTF-8 text.
+- **Bytes** (`bytes`): anything, no checks.
+
+`number`, `string` and `bytes` take no definition. Schemas are limited to 256 KiB. A subject name cannot contain `/`, `..` or whitespace, or start with `_`.
 
 ## Next steps
 

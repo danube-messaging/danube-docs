@@ -52,6 +52,7 @@ Scopes nest like this:
 - **`cluster`**: applies everywhere.
 - **`namespace`** (`--resource payments`): the namespace and every topic in it.
 - **`topic`** (`--resource /payments/orders`): that topic only.
+- **`schema_subject`** (`--resource orders-value`): that schema subject only, for `ManageSchema`.
 
 ## Permissions
 
@@ -60,13 +61,14 @@ Scopes nest like this:
 - **`Lookup`**: find which broker serves a topic. Every producer and consumer needs it.
 - **`Produce`**: create producers and publish.
 - **`Consume`**: subscribe, receive, ack and nack.
+- **`ReadSchema`**: read schemas: get, list, check compatibility, a topic's binding. Producers and consumers do not need it, see below.
 - **`ReadPayload`**: read stored message bytes without consuming, for `danube topic peek`, `danube topic schema infer` and the matching MCP tools.
 
 **Management**
 
 - **`ManageNamespace`**: create and delete namespaces, list their topics, read their policies.
 - **`ManageTopic`**: create, delete, describe, branch and unload topics, change storage mode, manage subscriptions, failure policies and DLQ replay.
-- **`ManageSchema`**: register, read and delete schemas, set compatibility, attach schemas to topics.
+- **`ManageSchema`**: register and delete schemas and set compatibility (on a subject, `schema_subject` scope, or the cluster); bind schemas to topics (on the topic, its namespace or the cluster).
 - **`ManageBroker`**: list brokers, inspect load, unload and activate brokers.
 - **`ManageCluster`**: `danube cluster status`, Raft membership, live cluster settings (`storage`, `wal`, `write-buffer`, `load-manager`), `export-config`, rebalancing, `danube apply`, roles and bindings, and `danube auth token issue|revoke`.
 - **`Replicate`**: what an [edge node](/edge/operations/#give-the-edge-access-to-the-cluster) needs to register and send its data. Bind it at namespace scope, to the edge's own namespace.
@@ -75,8 +77,15 @@ Scopes nest like this:
 `ManageTopic` does not include `ReadPayload`. An operator or AI agent can create topics and debug stuck consumers without ever seeing message contents. Grant `ReadPayload` only to principals that may read data.
 </Aside>
 
-<Aside type="caution">
-Schema reads are checked as `ManageSchema`, not `Consume`. Fetching a schema by ID checks `ManageSchema` at **cluster** scope. Reading the latest schema or listing versions checks `ManageSchema` on the subject. A client that resolves schemas, for example a consumer that decodes typed messages, needs a matching `ManageSchema` binding as well as its `Consume` binding.
+<Aside type="note" title="Schema access">
+Reading schemas is allowed for any principal with `Produce`, `Consume`, `ReadSchema` or `ManageSchema` in any binding, at any scope, so producers and consumers resolve their schemas without extra bindings. Give `ReadSchema` to tools that only browse schemas. Changing schemas needs `ManageSchema`, and a team can own its subjects without cluster-wide rights:
+
+```bash
+danube auth role create schema-owner --permissions ManageSchema
+danube auth binding create orders-team-schemas \
+  --principal-type service_account --principal-name orders-team \
+  --roles schema-owner --scope schema_subject --resource orders-value
+```
 </Aside>
 
 ## Manage roles
@@ -91,7 +100,7 @@ danube auth role create topic-operator --permissions ManageTopic,ManageSchema
 
 # Full admin
 danube auth role create cluster-admin \
-  --permissions Lookup,Produce,Consume,Replicate,ReadPayload,ManageNamespace,ManageTopic,ManageSchema,ManageBroker,ManageCluster
+  --permissions Lookup,Produce,Consume,Replicate,ReadPayload,ReadSchema,ManageNamespace,ManageTopic,ManageSchema,ManageBroker,ManageCluster
 ```
 
 ```bash

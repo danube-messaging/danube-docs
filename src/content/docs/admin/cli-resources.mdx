@@ -197,31 +197,38 @@ The schema registry stores versioned schemas under a subject. Producers and cons
    danube schema register orders-value --schema-type json_schema --file orders.json \
      --description "Order events"
    ```
-   Types: `json_schema`, `avro`, `protobuf`, `string`, `bytes`.
+   Types: `json_schema`, `avro`, `string`, `number`, `bytes`. `string`, `number` and `bytes` take no `--file`.
 
 2. **Pick a compatibility mode**:
    ```bash
    danube schema set-compatibility orders-value --mode backward
    ```
-   Modes: `none`, `backward` (new readers read old data), `forward` (old readers read new data), `full` (both).
+   Modes: `none`, `backward` (messages valid under the old schema stay valid), `forward` (the reverse), `full` (both).
 
-3. **Check a new version before registering it**:
+3. **Check a new version before registering it** (`check` exits 1 when it is incompatible, so a CI job can use it):
    ```bash
-   danube schema check orders-value --schema-type json_schema --file orders-v2.json
-   danube schema register orders-value --schema-type json_schema --file orders-v2.json
+   danube schema check orders-value --schema-type json_schema --file orders-v2.json \
+     && danube schema register orders-value --schema-type json_schema --file orders-v2.json
    ```
 
 4. **Inspect what is registered**:
    ```bash
-   danube schema list-subjects
+   danube schema list
    danube schema versions orders-value
    danube schema get --subject orders-value --version 1 --output json
    danube schema get --id 42
    danube schema get-compatibility orders-value
    ```
+
+5. **Delete what you no longer need**:
+   ```bash
+   danube schema delete orders-value --version 1 --confirm     # soft: hidden, still decodable
+   danube schema delete orders-value --permanent --confirm     # refused while a topic or edge uses it
+   danube schema delete orders-value --permanent --force --confirm
+   ```
 </Steps>
 
-Remove a single version with `danube schema delete orders-value --version 1 --confirm`.
+A soft delete hides a version from listings and from "latest", but messages already stored with it stay decodable, and `schema get --version` still returns it.
 
 ## Enforce a schema on a topic
 
@@ -239,7 +246,9 @@ danube topic schema validation-policy /default/orders --policy warn
 
 - **`none`**: no checks.
 - **`warn`**: invalid messages are accepted and logged.
-- **`enforce`**: invalid messages are rejected. Add `--enable-payload-validation` to validate the payload itself, not only the schema reference.
+- **`enforce`**: invalid messages are rejected with `InvalidArgument`. Add `--enable-payload-validation` to validate the payload itself, not only the schema reference.
+
+Only these commands bind a topic: producers never do. `danube topic create --schema-subject` also binds the subject, with policy `none`. A change made through any broker applies at once, to every partition.
 
 `danube topic describe` shows the topic's schema with its policy. The MCP `describe_topic` tool shows the same:
 
@@ -253,7 +262,7 @@ danube topic describe /default/orders
   Schema ID: 1
   Version: 1
   Type: json_schema
-  Compatibility: BACKWARD
+  Compatibility: backward
   Validation: enforce
   Payload validation: on
 ```
