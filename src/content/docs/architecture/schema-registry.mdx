@@ -1,11 +1,11 @@
 ---
 title: Schema Registry Architecture
-description: How the Danube Schema Registry stores, replicates, caches and enforces schemas inside every broker.
+description: How the Danube Schema Registry stores, replicates, checks and enforces schemas inside every broker.
 ---
 
 import { Card, CardGrid, LinkCard, Steps, Aside, FileTree } from '@astrojs/starlight/components';
 
-The Schema Registry is built into every broker: no extra service to run. Schemas live in Raft, so every broker answers schema lookups from memory and every write is consistent cluster-wide. This page explains how that works under the hood.
+The Schema Registry is built into every broker: no extra service to run. Schemas live in Raft, so every broker answers schema lookups from its own copy and every change is consistent cluster-wide. This page explains how that works under the hood.
 
 ```bash
 # Register a schema, bind it to a topic, and enforce it
@@ -21,13 +21,13 @@ This page covers internals. For usage see [Client Libraries: Schema Registry](/c
 
 <CardGrid>
   <Card title="Registry (in the broker)" icon="puzzle">
-    Registers, versions and compatibility-checks schemas over the broker's gRPC port. Any broker serves reads; writes go to the Raft leader.
+    Registers, versions, checks and deletes schemas over the broker's gRPC port (6650). Any broker serves reads and accepts changes.
   </Card>
   <Card title="Raft metadata store" icon="document">
-    Persistent, replicated home for subjects, versions, compatibility modes and the global schema ID counter. Every broker holds a full in-memory copy.
+    Replicated home for subjects, versions, compatibility modes, topic bindings and the schema ID counter.
   </Card>
   <Card title="Enforcement layer" icon="approve-check">
-    Checks each incoming message against the topic's schema config before routing it. Separate from registration-time compatibility checks.
+    Checks each incoming message against its topic's binding before it is stored. Separate from the compatibility check at registration.
   </Card>
 </CardGrid>
 
@@ -38,82 +38,86 @@ Schemas and topic bindings are stored as a tree in the Raft state machine.
 <FileTree>
 - /schemas/
   - \{subject\}/
-    - metadata (compatibility mode, created_at, created_by)
-    - compatibility (backward, forward, full, none)
+    - metadata (schema id, type, compatibility mode, version index with fingerprints and deleted flags)
     - versions/
-      - 1 (definition, type, fingerprint, description, tags)
+      - 1 (the schema text exactly as registered, description, tags)
       - 2
   - \_global/
-    - next_schema_id (monotonic, cluster-wide)
+    - next_schema_id (cluster-wide counter)
   - \_index/
     - by_id/
-      - \{schema_id\} (reverse lookup to subject)
-- /topics/
-  - \{namespace\}/\{topic\}/
-    - schema_config (subject, validation_policy, enable_payload_validation)
+      - \{schema_id\} (schema id to subject)
+- /schema_bindings/
+  - \{namespace\}/\{topic\} (subject, validation_policy, enable_payload_validation)
 </FileTree>
 
 ### Why it is shaped this way
 
-- **Global schema IDs**: every version gets a cluster-unique ID from `_global/next_schema_id`. A consumer resolves any schema with a single ID lookup through `_index/by_id/`.
-- **Fingerprint deduplication**: registering a schema whose SHA-256 fingerprint already exists in the subject returns the existing version instead of creating a new one.
-- **Compatibility on the subject, policy on the topic**: evolution rules are subject-wide, but dev, staging and production topics can enforce the same schema with different strictness. See [Subject vs. Topic Policies](/concepts/messages/#subject-vs-topic-policies).
+- **One schema id per subject**: a subject gets its id when its first version is registered. Every message carries the pair `(schema_id, schema_version)`, which names one exact version. Readers cache by that pair.
+- **Exact text**: a version stores the schema exactly as registered, and every reader (clients, edges, the lakehouse export) gets that same text back.
+- **Duplicate detection**: registering a schema whose normalized SHA-256 fingerprint matches an active version returns that version instead of creating a new one, so registering at startup is safe.
+- **Atomic changes**: every change (a new version, a delete, a mode change) is one compare-and-swap transaction over the keys it touches. Two concurrent registrations never get the same version number.
+- **Compatibility on the subject, policy on the topic**: evolution rules are subject-wide, but dev, staging and production topics can enforce the same schema with different strictness. See [Subject vs. Topic Policies](/concepts/messages/#subject-rules-vs-topic-rules).
+- **Bindings under their own prefix**: `/schema_bindings/` holds nothing else, so the brokers that watch it never see per-topic producer or cursor traffic. A partitioned topic has one binding, on its base topic, shared by every partition.
 
 ## Raft replication
 
 <Steps>
 
-1. A client sends a registration or compatibility change to any broker.
-2. A non-leader forwards the request to the Raft leader.
-3. The leader proposes a log entry with the mutation.
-4. A majority of voters acknowledges and the entry commits.
-5. Every broker applies the entry to its local state machine.
+1. A client sends a registration, delete or compatibility change to any broker.
+2. The broker reads the current state, checks the change, and proposes a transaction to the Raft leader.
+3. A majority of voters acknowledges and the entry commits. If another change to the same subject committed first, the transaction is refused and the broker retries from the new state.
+4. Every broker applies the entry to its local state machine.
 
 </Steps>
 
-Every broker sees the same schema state in the same order. Once a write is acknowledged it is visible everywhere, with no eventual-consistency window. Schema ID allocation happens inside the Raft proposal, so IDs are strictly monotonic and never reused.
+Every broker sees the same schema state in the same order. A broker that serves a read right after a write waits until it has applied that write, so a client never reads a state older than the one it just wrote.
 
 ## Read path: always local
 
-- **No network hops**: lookups by ID, subject or version are answered from the broker's in-memory replica.
-- **No invalidation protocol**: applying a Raft entry updates memory directly.
-- **Cached topic binding**: a topic stores its resolved schema ID, so per-message checks never query the registry.
-
-The result: the consistency of a central registry with the speed of a local cache.
+- **No network hops**: lookups by id, subject or version are answered from the broker's own replica.
+- **No invalidation protocol**: applying a Raft entry updates the local state directly.
+- **Cached per topic**: each topic caches the versions its messages use, keyed by `(schema_id, schema_version)`, so per-message checks never query the registry.
 
 ## What happens when you register a schema
 
 <Steps>
 
-1. **Parse.** The definition is parsed for its type (JSON Schema Draft 7, Avro, Protobuf). Malformed schemas fail before touching Raft.
-2. **Fingerprint.** A SHA-256 hash of the normalized content is computed. A match in the subject returns the existing ID and version.
-3. **Compatibility check.** Unless the mode is `none`, the new schema is checked against the latest version: `backward` (new reads old data), `forward` (old reads new data) or `full` (both).
-4. **Raft proposal.** The new version, its allocated ID, metadata and the updated counter go into one log entry.
-5. **Commit and reply.** All brokers apply the entry and the leader returns the schema ID and version.
+1. **Parse.** The definition is parsed for its type: JSON Schema (Draft 7) or Avro. `string`, `number` and `bytes` have no definition. Malformed schemas, schemas over 256 KiB and invalid subject names fail before touching Raft.
+2. **Fingerprint.** A match with an active version of the subject returns that version.
+3. **Compatibility check.** Unless the mode is `none`, the new schema is checked against the latest active version: `backward` (messages valid under the old schema are valid under the new one), `forward` (the reverse) or `full` (both). JSON Schema uses a subset check, Avro uses schema resolution. A change the checker cannot prove safe is reported as incompatible.
+4. **Commit.** The new version, the metadata and, for a new subject, the id counter are written in one transaction.
+5. **Reply.** The broker returns the schema id and version.
 
 </Steps>
+
+## Deletes
+
+- **Soft (default)**: the version leaves listings and "latest", and new producers cannot pick it. It stays readable by id and version, so stored messages stay decodable.
+- **Permanent** (`--permanent`): the version is removed. Deleting a subject permanently also removes its schema id.
+- **In-use guard**: a permanent delete of a subject, or of its last active version, is refused with `FailedPrecondition` while a topic binding or an edge uses the subject. `--force` overrides the guard.
 
 ## Where messages get validated
 
 <CardGrid>
   <Card title="Producer (client library)" icon="laptop">
-    A producer created with `with_schema_subject("orders")` resolves the latest (or pinned) version, caches it and serializes against it. Errors surface before the network.
+    A producer created with `with_schema_subject("orders")` resolves the latest (or pinned) version before it registers with the broker, and stamps `(schema_id, schema_version)` on every message.
   </Card>
   <Card title="Broker (topic policy)" icon="setting">
     The enforcement layer applies the topic's `validation_policy` to every message.
   </Card>
   <Card title="Consumer (optional)" icon="magnifier">
-    Every message carries its `schema_id`, so consumers can fetch and verify it themselves.
+    Every message names its exact version, so consumers fetch that version and decode with it.
   </Card>
 </CardGrid>
 
 ### Broker validation policies
 
 - **`none`**: no checks.
-- **`warn`**: checks that a `schema_id` is present and matches the topic's subject. Mismatches are logged, the message is accepted.
-- **`enforce`**: rejects messages with a missing or mismatched `schema_id`.
+- **`warn`**: runs the same checks as `enforce` (a message without a version is checked against the latest), logs a warning on failure, and accepts the message.
+- **`enforce`**: rejects a message with `InvalidArgument` when its `schema_id` or `schema_version` is missing, the version is unknown, or it belongs to another subject.
 
-The common check is an integer comparison against the cached ID, so it adds negligible latency. With `--enable-payload-validation` in `enforce` mode the broker also deserializes and validates the payload itself. That costs more CPU, so keep it for topics where data quality is critical.
+The usual check is a cache lookup by `(schema_id, schema_version)`, so it adds negligible latency. With `--enable-payload-validation` the broker also validates the payload itself against that exact version. That costs more CPU, so keep it for topics where data quality is critical.
 
 ```bash
 danube topic schema validation-policy /default/orders --policy enforce --enable-payload-validation
@@ -121,16 +125,17 @@ danube topic schema validation-policy /default/orders --policy enforce --enable-
 
 ### Consumer options
 
-- **Trust the broker**: on `enforce` topics, deserialize directly.
-- **Fetch and validate**: look up the schema by ID (served locally by the connected broker) and validate before processing.
-- **Cache at startup**: fetch once, reuse for every message. Recommended when the topic uses `warn` or `none`.
+- **Trust the broker**: on `enforce` topics, decode directly.
+- **Fetch and validate**: look up the message's version (served locally by the connected broker) and validate before processing.
+- **Cache by version**: fetch each `(schema_id, schema_version)` once and reuse it.
 
 ## Topic-schema binding rules
 
-- **First producer wins**: the first producer that creates a topic with a schema subject sets the binding. Later producers must use the same subject or get an error.
-- **Admin override**: `danube topic schema configure` changes a topic's subject, intended for controlled migrations.
+- **Admins bind topics, producers do not**: `danube topic schema configure` (or `danube topic create --schema-subject`, which starts with policy `none`) sets a topic's subject. A producer never changes a binding.
+- **A producer must match**: on a bound topic, a producer that names another subject is refused with `FailedPrecondition`.
+- **Change it from anywhere**: any broker accepts a binding change. The topic's owning broker watches `/schema_bindings/` and applies it at once, without a restart.
 - **One subject, many topics**: topics can share a subject, the usual way to give dev, staging and production one evolution path.
-- **Immutable versions**: a version never changes once created. Deletion is admin-only.
+- **Immutable versions**: a version never changes once created.
 
 <Aside type="tip" title="Got JSON but no schema?">
 Sample recent messages and get a Draft-07 JSON Schema back. AI agents can do the same through [MCP](/ai-agents/overview/).
@@ -140,12 +145,22 @@ danube topic schema infer /default/user-events --sample-size 100
 ```
 </Aside>
 
+## Access control
+
+With auth on:
+
+- **Reads** (get, list, check compatibility, a topic's binding) are allowed for any principal with `Produce`, `Consume`, `ReadSchema` or `ManageSchema` in any binding.
+- **Changes to a subject** (register, delete, set compatibility) need `ManageSchema` on that subject (scope `schema_subject`) or the cluster.
+- **Binding a topic** needs `ManageSchema` on the topic, its namespace or the cluster.
+
+See [Authorization](/security/authorization/).
+
 ## Observe validation
 
 Prometheus counters emitted by the enforcement layer:
 
 - **`danube_schema_validation_total`**: validation attempts, labeled `topic` and `policy` (`warn`, `enforce`).
-- **`danube_schema_validation_failures_total`**: failures, labeled `topic` and `reason` (`missing_schema_id`, `subject_mismatch`, `payload_invalid`).
+- **`danube_schema_validation_failures_total`**: failures, labeled `topic` and `reason`: `missing_schema_id`, `missing_schema_version`, `unknown_schema`, `subject_mismatch`, `payload_invalid`, `no_subject`.
 
 Use them to track schema adoption, alert on failure spikes after a schema update, and find misconfigured `enforce` topics.
 

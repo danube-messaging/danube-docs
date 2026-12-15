@@ -125,10 +125,10 @@ Instead of sending the full schema with each message, the producer sends a small
     No checks. Schema fields are optional. Good for development.
   </Card>
   <Card title="warn" icon="warning">
-    Logs a warning when the schema id is missing or wrong, but accepts the message.
+    Runs the same checks as enforce, logs a warning on failure, and accepts the message.
   </Card>
   <Card title="enforce" icon="approve-check">
-    Rejects messages with a missing, unknown, or mismatched schema.
+    Rejects messages with a missing, unknown, or mismatched schema id or version (`InvalidArgument`).
   </Card>
 </CardGrid>
 

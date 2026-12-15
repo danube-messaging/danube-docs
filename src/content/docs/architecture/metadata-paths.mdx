@@ -75,8 +75,6 @@ All keys below sit under `/topics/{namespace}/{topic}`.
 - **`.../policy`**: per-topic policy overrides.
 - **`.../intent`**: resolved [stream intent](/concepts/stream-intents/) settings (`ExpandedStreamSettings`) from `danube topic create --intent`.
 - **`.../storage_mode`**: durable tiering override, `{ "mode": "local" | "cloud_tiered" }`. Set with `danube topic storage-mode` or `danube apply`.
-- **`.../schema_subject`**: the topic's bound schema subject.
-- **`.../schema_config`**: subject, `validation_policy` and `enable_payload_validation`. Set with `danube topic schema configure`.
 - **`.../snapshots/{timestamp_ms}`**: subscription cursor snapshots (`CursorSnapshot`) taken before a topic is unloaded or deleted.
 - **`.../producers/{producer_id}`**: active producer with `producer_name`, `access_mode`, `status`, `topic_name`.
 
@@ -92,11 +90,13 @@ All keys below sit under `/topics/{namespace}/{topic}/subscriptions/{subscriptio
 
 ## Schema Registry
 
-- **`/schemas/_global/next_schema_id`**: monotonic schema ID counter (`u64`).
-- **`/schemas/{subject}/metadata`**: subject with version history, `compatibility_mode`, `created_at`, `latest_version`.
-- **`/schemas/{subject}/compatibility`**: subject compatibility mode.
-- **`/schemas/{subject}/versions/{version}`**: one schema version (definition, type, fingerprint).
+- **`/schemas/_global/next_schema_id`**: schema ID counter (`u64`).
+- **`/schemas/{subject}/metadata`**: the subject's schema id, type, compatibility mode, latest version, and a version index (fingerprint and deleted flag per version).
+- **`/schemas/{subject}/versions/{version}`**: one version: the schema text exactly as registered, description, tags.
 - **`/schemas/_index/by_id/{schema_id}`**: reverse lookup from schema ID to subject.
+- **`/schema_bindings/{namespace}/{topic}`**: a topic's schema binding: `subject`, `validation_policy` and `enable_payload_validation`. Set with `danube topic schema configure`. A partitioned topic has one key, on its base topic. The prefix holds only bindings, and the owning broker watches it.
+
+Registry changes are written with compare-and-swap transactions, never with blind overwrites.
 
 See [Schema Registry Architecture](/architecture/schema-registry/).
 

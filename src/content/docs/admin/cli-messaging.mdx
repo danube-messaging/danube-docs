@@ -55,7 +55,7 @@ danube produce /default/events -m '{"temp":21.3}' --count 100 --interval 50
 
 ## Send a file
 
-The file's raw bytes become the payload, so this works for JSON, Avro, Protobuf or binary data:
+The file's raw bytes become the payload, so this works for JSON, Avro, Protobuf or any binary data:
 
 ```bash
 danube produce /default/orders -f ./order.json
@@ -117,7 +117,7 @@ Each JSON line has `msg_id`, `topic`, `offset`, `publish_time`, `producer_name`,
 
 ## Publish with a schema
 
-Messages that reference a registered schema are validated by the broker, and `consume` decodes and validates them before printing.
+Messages that reference a registered schema are validated by the broker, and `consume` decodes and validates them, against the exact version each was written with, before printing. For an Avro subject, `produce` takes JSON and encodes it as an Avro datum. Versions start at 1.
 
 <Tabs>
   <TabItem label="Existing subject">
@@ -133,9 +133,9 @@ Messages that reference a registered schema are validated by the broker, and `co
     ```bash
     # Registers schema.json under the subject "default-orders", then publishes with it
     danube produce /default/orders -m '{"id":1}' \
-      --schema-file ./schema.json --schema-type json-schema
+      --schema-file ./schema.json --schema-type json_schema
     ```
-    Schema types: `bytes`, `string`, `number`, `json-schema`, `avro`, `protobuf`. The subject name is the topic path with slashes turned into dashes.
+    Schema types: `bytes`, `string`, `number`, `json_schema`, `avro`. The subject name is the topic path with slashes turned into dashes.
   </TabItem>
 </Tabs>
 

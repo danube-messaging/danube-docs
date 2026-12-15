@@ -162,7 +162,7 @@ A `lakehouse:` section replaces the stored settings as a whole.
 <Steps>
 1. **Discover.** Every poll interval (30s) the broker that owns the topic lists its newly sealed segments. Active segments are never touched.
 
-2. **Decode.** It reads the segment from shared storage and decodes the messages. Topics with a JSON Schema or Avro schema get typed columns.
+2. **Decode.** It reads the segment from shared storage and decodes the messages. Topics with a JSON Schema or Avro schema get typed columns; `number` and `string` topics get a typed `value` column. A batch that mixes versions uses the newest one, and a message that cannot be decoded becomes a row of nulls instead of failing the batch.
 
 3. **Write Parquet.** Records are compacted into ZSTD-compressed Parquet files with per-column statistics (min/max, null counts), so engines can skip files.
 
@@ -171,7 +171,7 @@ A `lakehouse:` section replaces the stored settings as a whole.
 5. **Checkpoint.** Progress is also saved under `iceberg/checkpoints/<namespace>/<topic>.json` in the cluster storage. After a restart or a topic move, export resumes from the committed offset, so rows are not duplicated. Parquet-only mode (`--type none`) relies on the checkpoint alone and is at-least-once.
 </Steps>
 
-Every row also gets `publish_ts` (timestamp, UTC) and, for partitioned topics, `partition_id`. New tables are partitioned by `day(publish_ts)`. Topics without a schema get a fixed envelope: `offset`, `publish_time`, `producer_name`, `routing_key`, `schema_id`, `schema_version`, `payload` and `attributes_json`.
+Every row also gets `publish_ts` (timestamp, UTC) and, for partitioned topics, `partition_id`. New tables are partitioned by `day(publish_ts)`. Topics without a schema get a fixed envelope: `offset`, `publish_time`, `producer_name`, `routing_key`, `schema_id`, `schema_version`, `payload` and `attributes_json`. A table created while its topic had no schema keeps this envelope after the topic gets one; export to a new table for typed columns.
 
 ### When rows appear
 

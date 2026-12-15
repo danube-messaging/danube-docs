@@ -213,7 +213,7 @@ The `cli::` tests check the whole command tree: every command parses, `danube up
 - **`danube-persistent-storage`**: WAL, retention, tiered storage (`local`, `shared_fs`, `object_store`), ownership transitions.
 - **`danube-edge`**: MQTT gateway and WAL-buffered replication.
 - **`danube-iceberg`**: Iceberg table export (with `--features lakehouse`).
-- **`danube-schema`**: JSON Schema, Avro and Protobuf parsing and compatibility.
+- **`danube-schema`**: JSON Schema and Avro parsing, compatibility checks, and payload validation.
 - **`danube-client`**: Rust client SDK and agent runtime primitives.
 - **`danube-core`**: protocol definitions, `StreamMessage` and attribute constants.
 
