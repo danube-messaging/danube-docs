@@ -85,8 +85,15 @@ All keys below sit under `/topics/{namespace}/{topic}/subscriptions/{subscriptio
 - **`.../{subscription}`**: subscription metadata with `consumer_id`, `consumer_name` and `subscription_type` (`0` Exclusive, `1` Shared, `2` Failover, `3` Key-Shared).
 - **`.../cursor`**: the last acked offset (`u64`). A new subscription that starts at offset 0 and has acked nothing holds `{"next_offset": 0}`. Writes are debounced: flushed about every 5 seconds, and at once when the last consumer leaves the subscription.
 - **`.../checkpoints`**: consumer checkpoint map (`offset -> base64`), restored on redelivery or broker restart.
-- **`.../failure_policy`**: redelivery limit, ack timeout, backoff and poison policy. Set with `danube topic subscription failure-policy set`.
+
+### Subscription settings
+
+Settings an operator changes while a subscription runs have their own prefix, `/subscription_configs/{namespace}/{topic}/{subscription}`:
+
+- **`.../failure_policy`**: redelivery limit, ack timeout, backoff and poison policy. Set with `danube topic subscription failure-policy set`. A new subscription gets the defaults (or its topic intent's settings) with a create-if-absent write, so a policy set before the first consumer connects is kept.
 - **`.../dispatch_config`**: per-subscription override, currently `max_unacked_messages` (cluster default 10).
+
+The prefix holds only these settings, and the owning broker watches it to apply changes live. Older clusters kept both keys under `/topics/{namespace}/{topic}/subscriptions/{subscription}/`: brokers still read them there, and the next update moves them.
 
 ## Schema Registry
 

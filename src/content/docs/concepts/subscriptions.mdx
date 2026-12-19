@@ -153,7 +153,7 @@ On reliable topics, a consumer must `ack` each message. If it calls `nack`, or d
 deliver ─► nack / timeout ─► wait (backoff) ─► redeliver ... ─► max retries reached ─► poison policy
 ```
 
-Each delivered message carries `delivery_count`: 1 on the first delivery, 2 on the first redelivery, and so on. A send to a consumer that then left without acking counts too. Use it to resume from a checkpoint, check for a duplicate, or log `attempt 3`. It is a best-effort hint ("at least this many attempts"): the count lives in broker memory and starts again at 1 after a broker restart or a topic move.
+Each delivered message carries `delivery_count`: 1 on the first delivery, 2 on the first redelivery, and so on. A send to a consumer that then left without acking counts too. Use it to resume from a checkpoint, check for a duplicate, or log `attempt 3`. Both `delivery_count` and the **enforced retry budget** live in broker memory only (Danube does not write per-attempt state to Raft on the hot path), so they reset after a broker restart or a topic ownership transfer.
 
 ### Failure policy fields
 
@@ -193,7 +193,7 @@ Every subscription on a reliable topic has its own failure policy:
 
 - **Topic created with an intent**: the first time a subscription name is used, the broker copies the intent's retries, backoff, and poison policy into it. See [how intent settings reach subscriptions](/concepts/stream-intents/#how-intent-settings-reach-subscriptions).
 - **Topic without an intent**: 5 retries, 30000 ms ack timeout, 1000 ms to 60000 ms exponential backoff, `block`.
-- **After that**: the stored policy belongs to the subscription and you change it per subscription.
+- **After that**: the stored policy belongs to the subscription and you change it per subscription. Updates apply **live across the cluster** without restarting consumers or brokers: in-flight messages keep their current lease, scheduled retries re-check the new retry limit and max delay, and changing `poison_policy` (or raising `max_redelivery_count`) unblocks a `block` subscription immediately. Consumer reconnects and scale-out keep the stored policy.
 
 ```bash
 # Inspect
@@ -223,11 +223,19 @@ Each dead-lettered copy keeps its original attributes and gains diagnostic heade
 # Look at what failed
 danube topic peek /default/orders-dlq --start-offset 0 --count 10
 
-# After fixing the consumer, republish up to 100 messages to the source topic
+# List the DLQ offsets a replay would copy for this subscription, without publishing
+danube topic dlq replay /default/orders --subscription payment-workers --max-messages 100 --dry-run
+
+# After fixing the consumer, republish up to 100 matching messages to the source topic
 danube topic dlq replay /default/orders --subscription payment-workers --max-messages 100
 ```
 
 Replay strips the diagnostic headers and adds `x-danube-replayed-from-dlq` and `x-danube-replayed-subscription`. Use `--dlq-topic` to read from a specific DLQ instead of the subscription's configured one.
+
+- **Source-topic fan-out**: replay republishes to the source topic, so **all subscriptions** on that topic receive the replayed messages. Use stable business IDs so consumers can skip duplicates.
+- **Shared DLQ filtering**: when multiple subscriptions share one DLQ topic, replay filters entries by `x-original-subscription` (and `x-original-topic`). Untagged messages published manually are still included.
+- **Retained entries**: DLQ topics are append-only, so replayed entries stay readable. Note the `Next start offset` printed by replay and pass `--start-offset` on subsequent runs to avoid replaying the same entries twice.
+- **Dry run**: `--dry-run` runs the same selection on the broker and lists the DLQ offsets a replay would copy. Nothing is published.
 
 ## Start at the oldest message
 
