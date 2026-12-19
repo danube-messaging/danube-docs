@@ -84,6 +84,8 @@ danube topic peek /default/orders --start-offset 0 --count 20
 `peek` and `schema infer` read payloads, so on a secured cluster your token needs the `ReadPayload` permission.
 </Aside>
 
+Commands that read a topic's messages (`peek`, `schema infer`, `branch`, `dlq replay` and `subscription seek`) run on the broker that owns the topic. Any broker accepts them: one that does not own the topic answers with the owner's admin address, and the CLI and the MCP server send the request there. That address must be reachable from where you run the CLI.
+
 ## Fix a stuck consumer
 
 When a subscription stops making progress, the cause is usually a poison message or a failure policy that does not fit the workload.
@@ -120,6 +122,9 @@ After you fix the bug that sent messages to the dead-letter topic, push them bac
 ```bash
 # Look at what is in the DLQ first
 danube topic peek /default/orders-dlq --count 10
+
+# List the DLQ offsets a replay would copy, without publishing anything
+danube topic dlq replay /default/orders --subscription billing --max-messages 500 --dry-run
 
 # Replay up to 500 messages into /default/orders for the billing subscription
 danube topic dlq replay /default/orders --subscription billing --max-messages 500

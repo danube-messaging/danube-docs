@@ -223,7 +223,7 @@ Each dead-lettered copy keeps its original attributes and gains diagnostic heade
 # Look at what failed
 danube topic peek /default/orders-dlq --start-offset 0 --count 10
 
-# Preview matching entries for this subscription without republishing
+# List the DLQ offsets a replay would copy for this subscription, without publishing
 danube topic dlq replay /default/orders --subscription payment-workers --max-messages 100 --dry-run
 
 # After fixing the consumer, republish up to 100 matching messages to the source topic
@@ -232,9 +232,10 @@ danube topic dlq replay /default/orders --subscription payment-workers --max-mes
 
 Replay strips the diagnostic headers and adds `x-danube-replayed-from-dlq` and `x-danube-replayed-subscription`. Use `--dlq-topic` to read from a specific DLQ instead of the subscription's configured one.
 
-- **Source-topic fan-out**: replay republishes to the source topic, so **all subscriptions** on that topic receive the replayed messages — use stable business IDs for idempotency.
+- **Source-topic fan-out**: replay republishes to the source topic, so **all subscriptions** on that topic receive the replayed messages. Use stable business IDs so consumers can skip duplicates.
 - **Shared DLQ filtering**: when multiple subscriptions share one DLQ topic, replay filters entries by `x-original-subscription` (and `x-original-topic`). Untagged messages published manually are still included.
 - **Retained entries**: DLQ topics are append-only, so replayed entries stay readable. Note the `Next start offset` printed by replay and pass `--start-offset` on subsequent runs to avoid replaying the same entries twice.
+- **Dry run**: `--dry-run` runs the same selection on the broker and lists the DLQ offsets a replay would copy. Nothing is published.
 
 ## Start at the oldest message
 
